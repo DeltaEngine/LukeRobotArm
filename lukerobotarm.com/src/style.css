@@ -474,7 +474,7 @@ body:has(.assembly-page) .content {
 @media (prefers-reduced-motion: reduce) {
   .wifi-tap, .wifi-spinner { animation: none; }
 }
-.wifi-links a { color: var(--link); }
+.wifi-links a { color: var(--link); pointer-events: auto; } /* panel itself ignores taps (see .step-info-panel) */
 
 .step-footer-nav {
   flex-shrink: 0;

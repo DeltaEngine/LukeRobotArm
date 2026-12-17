@@ -92,7 +92,13 @@ function initialPage(): string {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  void loadCatalog().finally(() => showPage(initialPage()));
+  // A menu tap before the catalog arrives already showed a page: rendering again would remount it
+  // (Assembly would open a second Luke session).
+  let shown = false;
+  menuButtons.forEach((id) => document.getElementById(id)?.addEventListener('click', () => (shown = true)));
+  void loadCatalog().finally(() => {
+    if (!shown) showPage(initialPage());
+  });
 });
 
 window.addEventListener('hashchange', () => {

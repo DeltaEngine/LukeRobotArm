@@ -107,7 +107,10 @@ export default function Assembly() {
   }
   const resumeDiscovery = () => {
     if (document.hidden) stopDiscovery();
-    else void checkForRobot();
+    else {
+      void checkForRobot();
+      void live.resumeIfDropped(); // phone screen was off: Luke's connection may have dropped
+    }
   };
   window.addEventListener('online', resumeDiscovery);
   window.addEventListener('focus', resumeDiscovery);

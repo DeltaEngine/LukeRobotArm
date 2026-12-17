@@ -2,13 +2,14 @@ const USER_KEY = 'luke-live-user';
 const GREETING_NUDGE =
   'Greet me now with the localized equivalent of: Hi, I am Luke, I can guide you through the assembly of the robot arm. Do not scroll or change the picture. Stay at the top. Do not name parts or steps yet.';
 const OVERVIEW_NUDGE =
-  'Speak ONLY this, then stop: "The Luke Robot Arm has these parts: a base, a column, an arm, and a 3-finger gripper." Do not mention the lead screw, coupler, rods, screws, or any later step.';
+  'Describe the overview now and ask its Check question. Do not mention the lead screw, coupler, rods, screws, or any later step.';
 const START_RE = /^\s*(start|let'?s go|begin|los)\b/i;
 
 function isHiddenNudge(s: string): boolean {
   return (
     s.startsWith('Greet me now') ||
     s.startsWith('Speak ONLY this') ||
+    s.startsWith('Describe the overview') ||
     s.startsWith('Continue immediately with') ||
     GREETING_NUDGE.startsWith(s)
   );
@@ -199,7 +200,8 @@ type LiveUi = {
   onMic: (on: boolean) => void;
 };
 
-const MIC_IDLE_MS = 2 * 60 * 1000;
+// Long enough for a slow step (builders work silently for minutes); audio input is cheap.
+const MIC_IDLE_MS = 10 * 60 * 1000;
 
 /** Single-step viewer: Assembly.ts listens for luke-show-step and swaps the visible card. */
 export function showLukeSection(raw: string) {
@@ -226,6 +228,11 @@ export class LukeLive {
   private boot: Promise<boolean> | null = null;
   private lastError = '';
   private currentStepIndex = 0;
+  private resumeHandle = ''; // latest Gemini session resumption handle
+  private resuming = false; // next setupComplete continues an old conversation: no greeting/nudge
+  private reconnecting = false;
+  private dropped = false; // connection lost (not stopped by the page); reconnect when visible again
+  private wantMic = false;
 
   constructor(ui: LiveUi) {
     this.ui = ui;
@@ -264,6 +271,7 @@ export class LukeLive {
         userId: this.userId,
         lang,
         step: this.ui.getStep(),
+        resume: this.resumeHandle,
       };
       const qs = new URLSearchParams({ userId: this.userId, lang });
       let res: Response | null = null;
@@ -313,6 +321,7 @@ export class LukeLive {
       } else {
         this.ui.note('');
       }
+      window.clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.stop(), data.sessionMs || 5 * 60 * 1000);
       return true;
     } catch (err) {
@@ -372,9 +381,15 @@ export class LukeLive {
           reject(new Error(why || 'Voice service disconnected.'));
           return;
         }
-        if (!this.closed) this.stop(why, { endSlot: false });
+        if (this.ws !== ws || this.closed) return; // replaced by a reconnect, or stopped on purpose
+        if (ev.code === 1008) {
+          this.stop(why, { endSlot: false }); // rejected: retrying would fail the same way
+          return;
+        }
+        void this.reconnect(why);
       });
       ws.addEventListener('error', () => {
+        if (this.ws !== ws) return; // replaced socket
         console.warn('[luke] websocket error', wsUrl.replace(/access_token=[^&]+/, 'access_token=…'));
         if (!opened) return;
         this.fail('Voice service disconnected (browser blocked the socket, or the session closed).');
@@ -396,9 +411,22 @@ export class LukeLive {
       this.ui.note(`Luke error: ${JSON.stringify(msg.error).slice(0, 240)}`);
       return;
     }
+    if (msg.sessionResumptionUpdate) {
+      const u = msg.sessionResumptionUpdate as { newHandle?: string; resumable?: boolean };
+      if (u.resumable && u.newHandle) this.resumeHandle = u.newHandle;
+      return;
+    }
+    if (msg.goAway) {
+      void this.reconnect(); // Google ends the connection shortly; switch before it does
+      return;
+    }
     if (msg.setupComplete) {
+      if (this.resuming) {
+        this.resuming = false; // same conversation continues, Luke already knows the step
+        return;
+      }
       if (this.currentStepIndex > 0) {
-        const prompt = `Continue immediately with step ${this.currentStepIndex}. (Currently looking at: ${this.ui.getStep()}). Explain this step now to guide the builder.`;
+        const prompt = `Continue immediately with step ${this.currentStepIndex}. (Currently looking at: ${this.ui.getStep()}). Explain this step now, then ask its Check question.`;
         this.sendJson({
           clientContent: {
             turns: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -548,7 +576,7 @@ export class LukeLive {
       return;
     }
     const stepDesc = stepNum === 0 ? 'the parts overview' : `step ${stepNum}: ${meta.name}`;
-    const prompt = `Continue immediately with ${stepDesc}. (Currently looking at: ${meta.dataStep}). Explain this step now to guide the builder.`;
+    const prompt = `Continue immediately with ${stepDesc}. (Currently looking at: ${meta.dataStep}). Explain this step now, then ask its Check question.`;
     this.sendJson({
       clientContent: {
         turns: [
@@ -583,8 +611,38 @@ export class LukeLive {
     return !!this.mic;
   }
 
+  /** Swap to a fresh connection, resuming the conversation. Mic and audio keep running. */
+  private async reconnect(why = '') {
+    if (this.reconnecting || this.closed) return;
+    this.reconnecting = true;
+    const old = this.ws;
+    this.ws = null; // old socket's close handler sees it was replaced and stays quiet
+    this.resuming = !!this.resumeHandle;
+    try {
+      old?.close();
+    } catch {
+      /* ignore */
+    }
+    console.info('[luke] reconnecting', why || 'goAway');
+    const ok = document.visibilityState === 'visible' && (await this.ensureStarted());
+    this.reconnecting = false;
+    if (ok) return;
+    // Hidden tab or failed: stop quietly and reconnect when the page is visible again.
+    this.stop(why || 'Luke lost the connection, reconnecting when you come back.', { endSlot: false });
+    this.dropped = true;
+  }
+
+  /** Called when the page becomes visible (phone screen back on): resume a dropped session. */
+  async resumeIfDropped() {
+    if (!this.dropped || this.boot) return;
+    this.dropped = false;
+    this.resuming = !!this.resumeHandle;
+    if ((await this.ensureStarted()) && this.wantMic) await this.enableMic();
+  }
+
   async toggleMic() {
     if (this.mic) {
+      this.wantMic = false;
       this.disableMic();
       return;
     }
@@ -610,7 +668,10 @@ export class LukeLive {
     window.clearTimeout(this.idle);
     this.idle = 0;
     if (!this.mic) return;
-    this.idle = window.setTimeout(() => this.disableMic(), MIC_IDLE_MS);
+    this.idle = window.setTimeout(() => {
+      this.wantMic = false;
+      this.disableMic();
+    }, MIC_IDLE_MS);
   }
 
   async enableMic() {
@@ -648,6 +709,7 @@ export class LukeLive {
     src.connect(proc);
     proc.connect(mute);
     mute.connect(this.ctx.destination);
+    this.wantMic = true;
     this.ui.onMic(true);
     this.ui.note('');
     this.bumpIdle();

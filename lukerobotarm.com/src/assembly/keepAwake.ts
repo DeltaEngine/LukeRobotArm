@@ -22,7 +22,7 @@ export function keepScreenAwake(): () => void {
           });
           return;
         } catch {
-          return;
+          // Refused (battery saver, iOS home-screen app, no permission): fall back to the video trick.
         }
       }
       startVideo();

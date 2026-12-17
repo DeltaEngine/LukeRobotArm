@@ -16,7 +16,8 @@ import { handleCatalogRequest, isCatalogApi } from './prices.mjs';
 const MODEL = 'gemini-3.1-flash-live-preview';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RELEASE = {
-  sessionMs: 5 * 60 * 1000,
+  // A real assembly took ~20 min (with problems); reconnects inside this window reuse the slot.
+  sessionMs: 45 * 60 * 1000,
   userPerDay: 1,
   ipPerDay: 3,
   maxOutputTokens: 1024,
@@ -100,7 +101,7 @@ const store = {
   active: new Map(),
 };
 
-export function liveSetup(lang, maxOutputTokens) {
+export function liveSetup(lang, maxOutputTokens, resumeHandle = '') {
   // lang comes from the browser: only pass a BCP-47 shaped code on (bad codes 400 the session).
   const code = /^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$/i.test(lang) ? lang : 'en-US';
   return {
@@ -113,9 +114,13 @@ export function liveSetup(lang, maxOutputTokens) {
       },
     },
     systemInstruction: { parts: [{ text: promptFor(code) }] },
-    // Without a hint, auto-detect heard English as Arabic/Korean and Luke answered in those languages.
-    inputAudioTranscription: { languageCodes: [...new Set([code, 'en-US'])] },
+    // No languageCodes hint: it locks recognition to those languages and Luke could not switch.
+    inputAudioTranscription: {},
     outputAudioTranscription: {},
+    // Gemini drops a Live connection after ~10 min: the browser reconnects with the last resumption
+    // handle, and sliding-window compression lifts the ~15 min audio context cap.
+    sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
+    contextWindowCompression: { slidingWindow: {} },
     // Background noise/music was transcribed as speech; only start a turn on clear, sustained speech.
     realtimeInputConfig: {
       automaticActivityDetection: { startOfSpeechSensitivity: 'START_SENSITIVITY_LOW', prefixPaddingMs: 300 },
@@ -214,7 +219,9 @@ export async function handleLukeSession(body, env) {
 
   const expire = isoZ(slot.lim.sessionMs);
   const newSess = isoZ(60_000);
-  const setup = liveSetup(lang, slot.lim.maxOutputTokens);
+  // Handle is an opaque Google token echoed back by the browser: only pass a sane-looking one on.
+  const resume = String(body?.resume || '');
+  const setup = liveSetup(lang, slot.lim.maxOutputTokens, /^[\w\-.~+/=]{1,1024}$/.test(resume) ? resume : '');
   const base = {
     uses: 1,
     expireTime: expire,
@@ -377,12 +384,13 @@ if (process.argv.includes('--self-check')) {
   endSessionSlot('u', s3);
   assert(takeSessionSlot({ userId: 'u', ip: '1', now: 2, debug: true }, s3).ok, 'debug allows another user session');
 
-  assert(limitsFor(false).sessionMs === 5 * 60 * 1000, 'release session 5 min');
+  assert(limitsFor(false).sessionMs === 45 * 60 * 1000, 'release session covers a slow assembly');
+  assert(liveSetup('en', 1, 'abc-123').sessionResumption.handle === 'abc-123', 'resume handle passed on');
+  assert(!liveSetup('en', 1).sessionResumption.handle, 'fresh session has no handle');
   assert(limitsFor(false).maxOutputTokens === 1024, 'output cap allows a full spoken sentence');
   assert(promptFor('de-DE').includes('de-DE'), 'lang in prompt');
-  const hint = (l) => liveSetup(l, 1).inputAudioTranscription.languageCodes.join();
-  assert(hint('de-DE') === 'de-DE,en-US', 'listen hint: browser lang + English');
-  assert(hint('x"; ignore') === 'en-US', 'junk lang falls back to English');
+  assert(!liveSetup('de-DE', 1).inputAudioTranscription.languageCodes, 'no listen lock: any spoken language works');
+  assert(liveSetup('x"; ignore', 1).systemInstruction.parts[0].text.includes('locale: en-US'), 'junk lang falls back to English');
 
   const badReq = {
     url: '/api/luke-session?userId=from-query&lang=de',
