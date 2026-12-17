@@ -8,7 +8,7 @@ import Camera from './pages/Camera';
 import Modules from './pages/Modules';
 import Assembly from './pages/Assembly';
 import Shop from './pages/Shop';
-import { isGuidesAnchor, scrollLukeSection } from './assembly/lukeChat';
+import { isAssemblyAnchor, showLukeSection } from './assembly/lukeChat';
 
 const content = document.querySelector('.content');
 let activeCleanup: (() => void) | null = null;
@@ -37,7 +37,7 @@ const menuButtons = [
 function resolvePage(raw: string): string {
   const key = hashAliases[raw] ?? raw;
   if (pageMap[key]) return key;
-  return isGuidesAnchor(raw) ? 'assembly' : '';
+  return isAssemblyAnchor(raw) ? 'assembly' : '';
 }
 
 function setActiveButton(page: string) {
@@ -72,11 +72,11 @@ function showPage(raw: string) {
   window.scrollTo(0, 0);
 
   const fragment = location.hash.replace('#', '').toLowerCase();
-  if (!isGuidesAnchor(fragment) && fragment !== page) {
+  if (!isAssemblyAnchor(fragment) && fragment !== page) {
     history.replaceState(null, '', `#${page}`);
   }
-  if (page === 'assembly' && isGuidesAnchor(fragment)) {
-    requestAnimationFrame(() => scrollLukeSection(fragment));
+  if (page === 'assembly' && isAssemblyAnchor(fragment)) {
+    requestAnimationFrame(() => showLukeSection(fragment));
   }
 }
 
@@ -100,7 +100,7 @@ window.addEventListener('hashchange', () => {
   const page = resolvePage(raw);
   if (!page) return;
   if (page === currentPage) {
-    if (isGuidesAnchor(raw)) scrollLukeSection(raw);
+    if (isAssemblyAnchor(raw)) showLukeSection(raw);
     return;
   }
   showPage(raw);

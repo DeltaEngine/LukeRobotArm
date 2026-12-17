@@ -10,7 +10,8 @@ if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdent
 $appcmd = Join-Path $env:windir 'system32\inetsrv\appcmd.exe'
 if (-not (Test-Path $appcmd)) { throw "appcmd not found: $appcmd" }
 
-Add-Type -AssemblyName Microsoft.Web.Administration
+# Not in the GAC on every server (AiServer); inetsrv always ships it with IIS.
+Add-Type -Path (Join-Path $env:windir 'system32\inetsrv\Microsoft.Web.Administration.dll')
 $mgr = New-Object Microsoft.Web.Administration.ServerManager
 $site = $mgr.Sites | Where-Object {
   $_.Name -match 'lukerobotarm' -or

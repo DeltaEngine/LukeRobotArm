@@ -3,10 +3,6 @@ const GREETING_NUDGE =
   'Greet me now with the localized equivalent of: Hi, I am Luke, I can guide you through the assembly of the robot arm. Do not scroll or change the picture. Stay at the top. Do not name parts or steps yet.';
 const OVERVIEW_NUDGE =
   'Speak ONLY this, then stop: "The Luke Robot Arm has these parts: a base, a column, an arm, and a 3-finger gripper." Do not mention the lead screw, coupler, rods, screws, or any later step.';
-const STEP_NUDGE: Record<string, string> = {
-  '1': 'Speak ONLY this, then stop: "Insert the lead screw down into the base, all the way." Do not mention the coupler, carbon fiber rods, or any other step.',
-  '2': 'Speak ONLY this, then stop: "Fit the lead-screw coupler halves so they interlock, rotate to make sure they fit together. Let me know when you are ready for step 3." Do not mention rods or any other step.',
-};
 const START_RE = /^\s*(start|let'?s go|begin|los)\b/i;
 
 function isHiddenNudge(s: string): boolean {
@@ -51,7 +47,7 @@ export function sectionId(raw: string): string {
   return 'luke-overview';
 }
 
-export function isGuidesAnchor(raw: string): boolean {
+export function isAssemblyAnchor(raw: string): boolean {
   const id = String(raw || '')
     .replace(/^#/, '')
     .toLowerCase();
@@ -64,7 +60,6 @@ export function isGuidesAnchor(raw: string): boolean {
     /^(step-)?([1-9]|1[0-4])$/.test(id)
   );
 }
-export const isAssemblyAnchor = isGuidesAnchor;
 
 export function lukeUserId(): string {
   try {
@@ -79,34 +74,7 @@ export function lukeUserId(): string {
 }
 
 export function currentStepLabel(root: ParentNode): string {
-  const active = root.querySelector<HTMLElement>('.step-card.active[data-step]');
-  if (active) return active.dataset.step || '';
-  const images = [...root.querySelectorAll<HTMLElement>('.assembly-image[data-step], .step-card[data-step]')];
-  if (!images.length) return '';
-  const scroller = document.querySelector('.content');
-  const box = scroller?.getBoundingClientRect();
-  const mid = box ? box.top + box.height * 0.45 : window.innerHeight * 0.45;
-  let best = images[0];
-  let bestDist = Infinity;
-  for (const el of images) {
-    const r = el.getBoundingClientRect();
-    const dist = Math.abs(r.top + r.height / 2 - mid);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = el;
-    }
-  }
-  return best.dataset.step || '';
-}
-
-export function pauseAssemblyVideo(root: ParentNode) {
-  const iframe = root.querySelector<HTMLIFrameElement>('iframe[src*="youtube"]');
-  iframe?.contentWindow?.postMessage(
-    JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }),
-    '*',
-  );
-  const activeVideo = root.querySelector<HTMLVideoElement>('.step-card.active video, video.assembly-clip');
-  activeVideo?.pause();
+  return root.querySelector<HTMLElement>('.step-card.active[data-step]')?.dataset.step || '';
 }
 
 function b64ToBytes(b64: string): Uint8Array {
@@ -233,33 +201,10 @@ type LiveUi = {
 
 const MIC_IDLE_MS = 2 * 60 * 1000;
 
-function yIn(el: HTMLElement, scroller: HTMLElement): number {
-  let y = 0;
-  let n: HTMLElement | null = el;
-  while (n && n !== scroller) {
-    y += n.offsetTop;
-    n = n.offsetParent as HTMLElement | null;
-  }
-  if (n === scroller) return y;
-  return el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-}
-
-/** Instant jump in `.content`. Smooth scrollIntoView dies after iOS zoom. */
-export function scrollLukeSection(raw: string) {
+/** Single-step viewer: Assembly.ts listens for luke-show-step and swaps the visible card. */
+export function showLukeSection(raw: string) {
   const id = sectionId(raw);
-  const event = new CustomEvent('luke-show-step', { detail: { id } });
-  window.dispatchEvent(event);
-  const el = document.getElementById(id);
-  if (!el) return id;
-  const scroller = document.querySelector('.content') as HTMLElement | null;
-  if (scroller && scroller.scrollHeight > scroller.clientHeight) {
-    const chat = document.getElementById('askLuke');
-    const pad = chat ? chat.offsetHeight : 0;
-    scroller.scrollTop = Math.max(0, yIn(el, scroller) - pad);
-  } else {
-    el.scrollIntoView();
-  }
-  if (location.hash !== `#${id}`) history.replaceState(null, '', `#${id}`);
+  window.dispatchEvent(new CustomEvent('luke-show-step', { detail: { id } }));
   return id;
 }
 
@@ -276,9 +221,6 @@ export class LukeLive {
   private idle = 0;
   private closed = false;
   private started = false;
-  private autoQueue: string[] = [];
-  private advancing = false;
-  private autoShownAt = 0;
   private overviewNudged = false;
   private userId = lukeUserId();
   private boot: Promise<boolean> | null = null;
@@ -399,7 +341,6 @@ export class LukeLive {
   }
 
   private openSocket(wsUrl: string, setup: Record<string, unknown>) {
-    pauseAssemblyVideo(document);
     return new Promise<void>((resolve, reject) => {
       let opened = false;
       const ws = new WebSocket(wsUrl);
@@ -518,7 +459,6 @@ export class LukeLive {
     }
     if (sc.turnComplete) {
       this.ui.endTurn();
-      this.advanceAuto();
     } else if (sc.generationComplete) {
       this.ui.endTurn();
     }
@@ -548,7 +488,6 @@ export class LukeLive {
       this.fail(this.lastError || (ok ? 'Luke is not connected.' : 'Luke could not start.'));
       return;
     }
-    pauseAssemblyVideo(document);
     if (starting) {
       this.nudgeOverview();
       return;
@@ -582,7 +521,7 @@ export class LukeLive {
       const section = args?.section || '';
       let id = '';
       if (fc.name === 'show_section') {
-        id = scrollLukeSection(section);
+        id = showLukeSection(section);
       }
       replies.push({
         name: fc.name || 'show_section',
@@ -626,10 +565,7 @@ export class LukeLive {
   private beginStartFlow() {
     if (this.started) return;
     this.started = true;
-    this.autoQueue = [];
-    this.autoShownAt = Date.now();
-    this.advancing = false;
-    scrollLukeSection('overview');
+    showLukeSection('overview');
   }
 
   private nudgeOverview() {
@@ -641,41 +577,6 @@ export class LukeLive {
         turnComplete: true,
       },
     });
-  }
-
-  private advanceAuto() {
-    if (!this.autoQueue.length || this.advancing) return;
-    this.advancing = true;
-    const wait = () => {
-      if (this.closed) {
-        this.advancing = false;
-        return;
-      }
-      const rate = this.ctx?.sampleRate || 48000;
-      if (this.pcmOut && this.pcmOut.buffered > rate * 0.2) {
-        window.setTimeout(wait, 120);
-        return;
-      }
-      if (this.autoShownAt && Date.now() - this.autoShownAt < 1600) {
-        window.setTimeout(wait, 100);
-        return;
-      }
-      const next = this.autoQueue.shift();
-      this.advancing = false;
-      if (!next) return;
-      scrollLukeSection(next);
-      this.autoShownAt = Date.now();
-      const nudge = STEP_NUDGE[next];
-      if (nudge && this.ready) {
-        this.sendJson({
-          clientContent: {
-            turns: [{ role: 'user', parts: [{ text: nudge }] }],
-            turnComplete: true,
-          },
-        });
-      }
-    };
-    wait();
   }
 
   get micOn() {
@@ -754,7 +655,6 @@ export class LukeLive {
 
   private playPcm(b64: string, mime?: string) {
     if (!this.ctx) return;
-    pauseAssemblyVideo(document);
     this.pcmOut ??= new PcmOut(this.ctx);
     const rateMatch = /rate=(\d+)/i.exec(mime || '');
     const rate = rateMatch ? Number(rateMatch[1]) : 24000;

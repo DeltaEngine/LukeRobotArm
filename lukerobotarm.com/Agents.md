@@ -33,19 +33,19 @@ Luke is a low-cost SCARA-style robot arm (RPRR, optional extra wrist twist) from
 
 lukerobotarm.com is the product site and the controller (https://lukerobotarm.com), Vite + TypeScript. No native app. Phone or laptop talks to the arm over Wi‑Fi. Firmware lives in ../Server — do not edit dist/.
 
-Web app pages: Hash-routed SPA. pageMap keys: #overview, #guides, #connect, #shop, #voice, #camera, #modules. Nav label is Connect; hash is #connect (Control.ts). Overview/Guides still link #control, which is not in pageMap — bug, do not copy.
+Web app pages: Hash-routed SPA. pageMap keys: #overview, #assembly, #connect, #shop, #voice, #camera, #modules. Nav label is Connect; hash is #connect (Control.ts). Old hashes #guides and #control are aliases (hashAliases in main.ts) for old links; use #assembly and #connect in new code.
 • Overview — product story, hero video, why Luke, contact. The "affordable" price band is Mini–Standard base from the shared catalog (GET /api/catalog), not a separate marketing number.
-• Get Started — assembly photos/video, power-on, Wi‑Fi setup
+• Assembly — one-screen step viewer (overview + 14 steps: 12 assembly, 13 power on, 14 Wi‑Fi setup), one looping video per step, Ask Luke voice/chat assistant on top (currently Gemini Live via /api/luke-session; prompt in src/assembly/luke-assembly-prompt.ts)
 • Connect — WebSocket client to ws://<host>/ws (default 192.168.4.1). Joint sliders (base, shoulder, Z, wrist, gripper), home, gripper, status. Shared connection: src/robot.ts
 • Voice — speech → JSON { voice: transcript }
 • Camera — phone camera + AprilTag/ArUco pose (tag on the arm). Detection still WIP (Camera_README.md describes mock); js-aruco / public/apriltag WASM are in the tree
 • Modules — recorded moves / AI-style workflows
 • Shop — same catalog. Seed (until Mongo says otherwise): Mini $249, Standard $499, Pro $899, plus add-ons in server/price-math.mjs. Connect joint limits are the `control` collection in the same database. Assembly copy stays in the page.
 
-Deploy: Vite build + IIS (deploy-iis.ps1).
+Deploy: npm run deploy = Vite build + local deploy-iis.ps1 (not in git) to the IIS site on AiServer. /api is proxied to npm run luke-chat (server/iis-luke-proxy.ps1).
 
 Firmware
-ESP32 opens AP Luke-<id> if it has no Wi‑Fi. Captive portal for home network. Then OTA updates. USB-C is programming/comms only — arm needs 12 V for motors. Intended: first boot calibrates joints to extremes; later boots Z-down to zero.
+ESP32 opens AP Luke-<id> if it has no Wi‑Fi. Captive portal for home network. Then OTA updates. USB-C is programming/comms only — arm needs the 24 V power brick for motors. Intended: first boot calibrates joints to extremes; later boots Z-down to zero.
 
 Control stack
 Target: thin firmware (motors, kinematics, Wi‑Fi, /ws); browser does voice, camera, gamepad, sliders, AI. Custom Python/C++/JS/C# on top is in scope.

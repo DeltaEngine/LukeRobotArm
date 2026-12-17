@@ -3,7 +3,7 @@ import { discoverRobot } from '../discovery';
 import { getHost, setHost } from '../robot';
 import { bindNavLinks, loadPage } from './loadPage';
 import { keepScreenAwake } from '../assembly/keepAwake';
-import { currentStepLabel, isGuidesAnchor, LukeLive, sectionId } from '../assembly/lukeChat';
+import { currentStepLabel, isAssemblyAnchor, LukeLive, sectionId } from '../assembly/lukeChat';
 import { getStepHint, getStepScript } from '../assembly/luke-assembly-prompt';
 
 interface StepMeta {
@@ -14,7 +14,7 @@ interface StepMeta {
 }
 
 const STEPS: StepMeta[] = [
-  { id: 'luke-overview', name: 'Overview', label: 'Overview: Parts', dataStep: 'overview: parts — base, column, arm, top, gripper' },
+  { id: 'luke-overview', name: 'Overview', label: 'Overview', dataStep: 'overview: parts — base, column, arm, top, gripper' },
   { id: 'luke-step-1', name: 'Lead Screw', label: 'Step 1: Lead Screw', dataStep: 'step 1: insert lead screw into base and align coupler until flush' },
   { id: 'luke-step-2', name: 'Fasten Screws', label: 'Step 2: Fasten Screws', dataStep: 'step 2: fasten lead screw with four screws' },
   { id: 'luke-step-3', name: 'First Rod', label: 'Step 3: First Rod', dataStep: 'step 3: insert first carbon fiber rod into base' },
@@ -28,7 +28,7 @@ const STEPS: StepMeta[] = [
   { id: 'luke-step-11', name: 'Gripper', label: 'Step 11: Gripper', dataStep: 'step 11: twist gripper 10 degrees, click onto arm and plug in cable' },
   { id: 'luke-step-12', name: 'Column Cover', label: 'Step 12: Column Cover', dataStep: 'step 12: slide column cover down until it clicks into base' },
   { id: 'luke-step-13', name: 'Power on', label: 'Step 13: Power on', dataStep: 'step 13: connect 24V power brick to base' },
-  { id: 'luke-step-14', name: 'Wi-Fi Setup', label: 'Step 14: Wi-Fi Setup', dataStep: 'step 14: switch to Luke Wi-Fi network' },
+  { id: 'luke-step-14', name: 'Wi-Fi Setup', label: 'Step 14: Wi-Fi Setup', dataStep: 'step 14: join the Luke-<id> Wi-Fi, pick your home Wi-Fi on the setup page, then come back here' },
 ];
 
 function joinTranscript(prev: string, chunk: string): string {
@@ -56,14 +56,12 @@ function tidySpeech(s: string): string {
 }
 
 export default function Assembly() {
-  const container = loadPage(html, 'page assembly-page get-started-page');
+  const container = loadPage(html, 'page assembly-page');
   bindNavLinks(container);
 
   const lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
   const step13P = container.querySelector('#luke-step-13 .step-info-panel p');
   if (step13P) step13P.textContent = getStepHint(13, lang);
-  const step14P = container.querySelector('#luke-step-14 .step-info-panel p');
-  if (step14P) step14P.textContent = getStepHint(14, lang);
 
   const errorEl = container.querySelector('#askLukeError') as HTMLElement;
   const logEl = container.querySelector('#askLukeLog') as HTMLOListElement;
@@ -255,7 +253,7 @@ export default function Assembly() {
   window.addEventListener('luke-show-step', onShowStepEvent);
 
   const initialHash = location.hash.replace('#', '');
-  if (isGuidesAnchor(initialHash)) {
+  if (isAssemblyAnchor(initialHash)) {
     const idx = findStepIndex(initialHash);
     showStep(initialHash, false);
     if (idx > 0) {

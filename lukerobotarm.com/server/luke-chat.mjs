@@ -101,6 +101,8 @@ const store = {
 };
 
 export function liveSetup(lang, maxOutputTokens) {
+  // lang comes from the browser: only pass a BCP-47 shaped code on (bad codes 400 the session).
+  const code = /^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$/i.test(lang) ? lang : 'en-US';
   return {
     model: `models/${MODEL}`,
     generationConfig: {
@@ -110,16 +112,21 @@ export function liveSetup(lang, maxOutputTokens) {
         voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } },
       },
     },
-    systemInstruction: { parts: [{ text: promptFor(lang) }] },
-    inputAudioTranscription: {},
+    systemInstruction: { parts: [{ text: promptFor(code) }] },
+    // Without a hint, auto-detect heard English as Arabic/Korean and Luke answered in those languages.
+    inputAudioTranscription: { languageCodes: [...new Set([code, 'en-US'])] },
     outputAudioTranscription: {},
+    // Background noise/music was transcribed as speech; only start a turn on clear, sustained speech.
+    realtimeInputConfig: {
+      automaticActivityDetection: { startOfSpeechSensitivity: 'START_SENSITIVITY_LOW', prefixPaddingMs: 300 },
+    },
     tools: [
       {
         functionDeclarations: [
           {
             name: 'show_section',
             description:
-              'Show the assembly step on the page. overview = parts photo (Assembly00). 1–12 = physical assembly steps (Assembly01–12). 13 = power on 24V (Assembly13). 14 = Wi-Fi setup (Assembly14).',
+              'Show the assembly step on the page. overview = intro video (Assembly00). 1–12 = physical assembly steps (Assembly01–12). 13 = power on 24V (Assembly13). 14 = Wi-Fi setup screens.',
             parameters: {
               type: 'OBJECT',
               properties: {
@@ -373,6 +380,9 @@ if (process.argv.includes('--self-check')) {
   assert(limitsFor(false).sessionMs === 5 * 60 * 1000, 'release session 5 min');
   assert(limitsFor(false).maxOutputTokens === 1024, 'output cap allows a full spoken sentence');
   assert(promptFor('de-DE').includes('de-DE'), 'lang in prompt');
+  const hint = (l) => liveSetup(l, 1).inputAudioTranscription.languageCodes.join();
+  assert(hint('de-DE') === 'de-DE,en-US', 'listen hint: browser lang + English');
+  assert(hint('x"; ignore') === 'en-US', 'junk lang falls back to English');
 
   const badReq = {
     url: '/api/luke-session?userId=from-query&lang=de',

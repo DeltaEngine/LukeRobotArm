@@ -1,96 +1,67 @@
-# Compress G: assembly HEVC ultrawides to public/AssemblyNN.mp4 (720² H.264) + poster JPGs.
-# ffmpeg: C:\code\ffmpeg-8.1.1-full_build-shared\bin
-$ErrorActionPreference = 'Continue'
+# Compress G: assembly animations (ultrawide CAD renders) + intro to public/AssemblyNN.mp4:
+# 720x720 (intro 720x400), 24 fps, H.264, each <= 2 MB. Assembly00 = intro, 01-13 = steps (14 Wi-Fi has no video).
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\compress-assembly.ps1 [-Only 3,7]
+param([int[]]$Only)
+$ErrorActionPreference = 'Stop'
 
 $Ffmpeg = 'C:\code\ffmpeg-8.1.1-full_build-shared\bin\ffmpeg.exe'
 $Ffprobe = 'C:\code\ffmpeg-8.1.1-full_build-shared\bin\ffprobe.exe'
 $SrcDir = 'G:\Shared drives\Luke\RawImages\Assembly\Animation'
+$Intro = 'G:\Shared drives\Luke\RawVideos\5s-12sIntros\LukeAssemblyStepsIntro.mp4'
 $OutDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'public'
 $DetectVf = "scale=iw/4:ih/4,gblur=sigma=1,lutyuv=y='if(gte(val,230),0,255)',cropdetect=24:2:0"
-$MaxKb = 500
-$TargetSec = 8
-# Per-clip square X (source px). 13 = gripper insert: keep the gripper on the left.
-$XOverride = @{ 13 = 800 }
+$MaxBytes = 2MB
+# Per-clip square X in source px when the auto-centering picks a bad spot.
+# Auto-centering averages the whole model, so a long arm pulls the square away from the action.
+# 4 = cable chain at the base, 10 = top cover on the rods, 11 = gripper + its socket under the arm.
+$XOverride = @{ 4 = 1300; 10 = 470; 11 = 380 }
 
 function Even([int]$n) { $n - ($n % 2) }
 
-function Get-XCrop([string]$src, [int]$iw) {
+# Average horizontal center of the CAD model (non-white pixels) over the clip, in source px.
+function Get-CenterX([string]$src, [int]$iw) {
+  $ErrorActionPreference = 'Continue' # PS 5 turns ffmpeg's stderr log into errors under Stop
   $log = & $Ffmpeg -hide_banner -i $src -vf $DetectVf -f null - 2>&1 | ForEach-Object { "$_" } | Out-String
   $crops = [regex]::Matches($log, 'crop=(\d+):(\d+):(\d+):(\d+)')
-  if ($crops.Count -eq 0) { return @{ X = 0; W = Even $iw } }
+  if ($crops.Count -eq 0) { return [int]($iw / 2) }
   $frameW = [Math]::Max(1, [int]($iw / 4))
-  $boxes = @()
-  foreach ($m in $crops) {
-    $w = [int]$m.Groups[1].Value
-    $x = [int]$m.Groups[3].Value
-    $boxes += ,@{ X = $x; W = $w }
-  }
-  $tight = @($boxes | Where-Object { $_.W -lt 0.85 * $frameW })
+  $boxes = @($crops | ForEach-Object { @{ X = [int]$_.Groups[3].Value; W = [int]$_.Groups[1].Value } })
+  $tight = @($boxes | Where-Object { $_.W -lt 0.85 * $frameW }) # ignore near-full-width frames (fades)
   if ($tight.Count -ge 8) { $boxes = $tight }
-  $x1 = 99999
-  $x2 = 0
-  foreach ($b in $boxes) {
-    if ($b.X -lt $x1) { $x1 = $b.X }
-    if ($b.X + $b.W -gt $x2) { $x2 = $b.X + $b.W }
+  [int]((($boxes | ForEach-Object { $_.X + $_.W / 2 } | Measure-Object -Average).Average) * 4)
+}
+
+# Encode at rising CRF until the file fits the size budget.
+function Encode([string]$src, [string]$vf, [string]$out, [string]$filterFlag = '-vf') {
+  foreach ($crf in 22, 24, 26, 28, 30, 32) {
+    & $Ffmpeg -y -hide_banner -loglevel error -i $src -an $filterFlag $vf `
+      -c:v libx264 -pix_fmt yuv420p -profile:v high -level 4.0 -crf $crf -preset slower `
+      -tune animation -g 48 -movflags +faststart $out
+    if ($LASTEXITCODE) { throw "ffmpeg failed: $out" }
+    $len = (Get-Item -LiteralPath $out).Length
+    if ($len -le $MaxBytes) { return "{0:N0} KB crf {1}" -f ($len / 1KB), $crf }
   }
-  $centers = @($boxes | ForEach-Object { $_.X + $_.W / 2 })
-  $cx = [int]((($centers | Measure-Object -Average).Average) * 4)
-  $x1 *= 4
-  $x2 *= 4
-  $mrg = [int]($iw * 0.08)
-  $x1 = [Math]::Max(0, $x1 - $mrg)
-  $x2 = [Math]::Min($iw, $x2 + $mrg)
-  $x1 = Even $x1
-  $w = Even ($x2 - $x1)
-  if ($x1 + $w -gt $iw) { $w = Even ($iw - $x1) }
-  if ($w -lt 2) { $x1 = 0; $w = Even $iw }
-  @{ X = $x1; W = $w; Cx = $cx }
+  throw "still over budget at crf 32: $out"
 }
 
 if (-not (Test-Path -LiteralPath $Ffmpeg)) { throw "ffmpeg missing: $Ffmpeg" }
-if (-not (Test-Path -LiteralPath $SrcDir)) { throw "source missing: $SrcDir" }
 
-$total = 0
-1..15 | ForEach-Object {
-  $n = $_
+foreach ($n in 0..13) {
+  if ($PSBoundParameters.ContainsKey('Only') -and $n -notin $Only) { continue }
+  $out = Join-Path $OutDir ('Assembly{0:D2}.mp4' -f $n)
+  if ($n -eq 0) {
+    # Intro keeps its wide 9:5 frame (a square crop cut the title or the gripper); the page letterboxes it.
+    $fc = 'scale=720:-2:flags=lanczos,fps=24'
+    Write-Host "Assembly00  intro  $(Encode $Intro $fc $out)"
+    continue
+  }
   $src = Join-Path $SrcDir "$n.mp4"
-  $id = '{0:D2}' -f $n
-  $mp4 = Join-Path $OutDir "Assembly$id.mp4"
-  $jpg = Join-Path $OutDir "Assembly$id.jpg"
-  if (-not (Test-Path -LiteralPath $src)) { throw "missing $src" }
-
-  $wh = (& $Ffprobe -v error -select_streams v:0 -show_entries stream=width,height,duration -of csv=p=0 $src).Split(',')
-  $iw = [int]$wh[0]
-  $ih = [int]$wh[1]
-  $dur = 0.0
-  [void][double]::TryParse((& $Ffprobe -v error -show_entries format=duration -of csv=p=0 $src), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$dur)
-  if ($dur -lt 0.4) { $dur = 0.4 }
-  $factor = if ($dur -ge 6) { 1 } else { $TargetSec / $dur }
-  $factorStr = $factor.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
-  $crop = Get-XCrop $src $iw
-  # Inner square: full source height, no pad. Center the square on the CAD in X.
-  $side = Even $ih
-  if ($side -gt $iw) { $side = Even $iw }
-  $cx = if ($crop.Cx) { [int]$crop.Cx } else { [int](($crop.X + $crop.W / 2)) }
-  $x = Even ([int]($cx - $side / 2))
-  if ($XOverride.ContainsKey($n)) { $x = Even ([int]$XOverride[$n]) }
-  if ($x -lt 0) { $x = 0 }
-  if ($x + $side -gt $iw) { $x = Even ($iw - $side) }
-  # Stretch short clips to ~8s. Keep 12fps (6fps is a slideshow). No minterpolate — it ghosts CAD.
-  $vf = "crop=${side}:${side}:${x}:0,scale=720:720:flags=lanczos,setpts=${factorStr}*PTS,fps=12"
-
-  Write-Host "Assembly$id  $($iw)x$ih  $($dur.ToString('0.00'))s x$factorStr  square $side @ $x"
-  & $Ffmpeg -y -hide_banner -loglevel error -i $src -an -vf $vf `
-    -c:v libx264 -pix_fmt yuv420p -profile:v baseline -level 3.1 `
-    -crf 30 -preset slow -tune stillimage -movflags +faststart $mp4
-  if ($LASTEXITCODE) { throw "ffmpeg encode failed $n" }
-  & $Ffmpeg -y -hide_banner -loglevel error -i $mp4 -frames:v 1 -q:v 3 $jpg
-  if ($LASTEXITCODE) { throw "ffmpeg poster failed $n" }
-
-  $kb = [int]((Get-Item -LiteralPath $mp4).Length / 1KB)
-  $total += $kb
-  $flag = if ($kb -gt $MaxKb) { '  ** over 400KB' } else { '' }
-  Write-Host ("  {0} KB  poster {1} KB{2}" -f $kb, [int]((Get-Item -LiteralPath $jpg).Length / 1KB), $flag)
+  $wh = (& $Ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 $src).Split(',')
+  $iw = [int]$wh[0]; $ih = [int]$wh[1]
+  # Full-height square, centered on the model in X.
+  $side = Even ([Math]::Min($ih, $iw))
+  $x = if ($XOverride.ContainsKey($n)) { $XOverride[$n] } else { (Get-CenterX $src $iw) - $side / 2 }
+  $x = Even ([Math]::Max(0, [Math]::Min($iw - $side, [int]$x)))
+  $vf = "crop=${side}:${side}:${x}:0,scale=720:720:flags=lanczos,fps=24"
+  Write-Host ('Assembly{0:D2}  {1}x{2} square {3} @ x {4}  {5}' -f $n, $iw, $ih, $side, $x, (Encode $src $vf $out))
 }
-
-Write-Host ("TOTAL {0} KB ({1:N1} MB)" -f $total, ($total / 1024))
