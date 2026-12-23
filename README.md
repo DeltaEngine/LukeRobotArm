@@ -1,5 +1,5 @@
 # Luke Robot Arm
-Luke is a low cost robot arm for your home, garage, kitchen or workbench to help you out doing simple tasks. It runs on a simple ESP32-S3 chip that is built in and you can control the robot with your phone or laptop using voice, camera, gamepad, controls or AI via the web app. You can also go to one of the programming examples (Python/C++/JS/C#/..) as a starting point to customize Luke to your needs.
+Luke is a low cost robot arm for your home, garage, kitchen or workbench to help you out doing simple tasks. It runs on a simple ESP32-S3 chip that is built in and you can control the robot with your phone or laptop using voice, camera, gamepad, controls or AI via the web app. You can also take one of the [Python examples](Examples) or the [firmware](#server) as a starting point to customize Luke to your needs.
 
 The industry had struggled to get low cost automation since the introduction of robotics. Luke helps in solving the problem of automation at an affordable price. Whether you are a hobbyist, a tech enthusiast or a professional, Luke is the solution. It provides you with ready made examples, high level control and even if you are from the geeks, you could go to the low level control.
 
@@ -23,7 +23,9 @@ If you just want to use your Luke Robot Arm, you don't have to download anything
 5. Once the robot has been calibrated, on each power cycle, the robot arm will go all the way down to recalibrate its 0. Kindly make sure there is nothing under the arm.
 
 ## Server
-Luke Robot Arm Server ESP32 Arduino Project. This is the heart of the robot arm, it is the server that controls the robot arm and communicates with the phone app. It is pretty dumb, low power and can stay on all the time. It just follows the instructions you give it, all the fancy stuff happens on the [LukeRobotArm.com](https://lukerobotarm.com) app, usually launched from a phone (Android or iOS), but can be also used from your laptop or PC (Windows, Mac, Linux) to control Luke.
+The firmware of the robot is in [Server/Robot](Server/Robot), the one of the vision module in [Server/Camera](Server/Camera). Both are Arduino projects for the ESP32. This is the heart of the robot arm, it is the server that controls the robot arm and communicates with the phone app. It is pretty dumb, low power and can stay on all the time. It just follows the instructions you give it, all the fancy stuff happens on the [LukeRobotArm.com](https://lukerobotarm.com) app, usually launched from a phone (Android or iOS), but can be also used from your laptop or PC (Windows, Mac, Linux) to control Luke.
+
+The code here is under the Apache License 2.0. The parts of others and their licences, one of them the AGPL-3.0, are in [Server/THIRD-PARTY.md](Server/THIRD-PARTY.md).
 
 ## Wiki
 In the [Wiki page](https://github.com/DeltaEngine/LukeRobotArm/wiki) you can find everything you need to get your Robot running, from getting it out of the box until it executes your commands.
