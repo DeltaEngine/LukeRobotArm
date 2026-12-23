@@ -1,23 +1,18 @@
-# LukeRobotArm
+# Luke Robot Arm
 Luke is a low cost robot arm for your home, garage, kitchen or workbench to help you out doing simple tasks. It runs on a simple ESP32-S3 chip that is built in and you can control the robot with your phone or laptop using voice, camera, gamepad, controls or AI via the web app. You can also go to one of the programming examples (Python/C++/JS/C#/..) as a starting point to customize Luke to your needs.
 
 The industry had struggled to get low cost automation since the introduction of robotics. Luke helps in solving the problem of automation at an affordable price. Whether you are a hobbyist, a tech enthusiast or a professional, Luke is the solution. It provides you with ready made examples, high level control and even if you are from the geeks, you could go to the low level control.
 
 Find out more at [LukeRobotArm.com](https://lukerobotarm.com) and get yours today!
 
-* [Getting started](#getting-started)
+* [About Luke](#about-luke)
 * [Server](#server)
 * [Wiki](https://github.com/DeltaEngine/LukeRobotArm/wiki)
-* [About the Robot](https://github.com/DeltaEngine/LukeRobotArm/wiki/About-the-Robot)
-* [Assembling the robot](https://github.com/DeltaEngine/LukeRobotArm/wiki/Assembly)
-* [First setup](https://github.com/DeltaEngine/LukeRobotArm/wiki/First-setup)
-* [Setting up the camera](https://github.com/DeltaEngine/LukeRobotArm/wiki/Setting-up-the-camera)
-* [Control modes](https://github.com/DeltaEngine/LukeRobotArm/wiki/Control-modes)
-* [Function description](https://github.com/DeltaEngine/LukeRobotArm/wiki/Function-description)
+
 
 ---
 
-## Getting started
+## About Luke
 Luke belongs to the scara robot family and has the standard configuration of RPRR. However it can be configured to the RPRRR configuration by replacxing the 1 degree of freedom hand with the 2 degrees of freedom hand adding twist and enabling it to rotate about it's gripping access.  
 If you just want to use your Luke Robot Arm, you don't have to download anything, just go to [LukeRobotArm.com](https://lukerobotarm.com) and follow the instructions.
 
@@ -29,3 +24,17 @@ If you just want to use your Luke Robot Arm, you don't have to download anything
 
 ## Server
 Luke Robot Arm Server ESP32 Arduino Project. This is the heart of the robot arm, it is the server that controls the robot arm and communicates with the phone app. It is pretty dumb, low power and can stay on all the time. It just follows the instructions you give it, all the fancy stuff happens on the [LukeRobotArm.com](https://lukerobotarm.com) app, usually launched from a phone (Android or iOS), but can be also used from your laptop or PC (Windows, Mac, Linux) to control Luke.
+
+## Wiki
+In the Wiki page you can find everything you need to get your Robot running, from getting it out of the box until it executes your commands.
+* [Assembly](https://github.com/DeltaEngine/LukeRobotArm/wiki/Assembly)
+* [First setup](https://github.com/DeltaEngine/LukeRobotArm/wiki/First-setup)
+* [Camera Calibration](https://github.com/DeltaEngine/LukeRobotArm/wiki/Camera-Calibration)
+* [Control modes](https://github.com/DeltaEngine/LukeRobotArm/wiki/Control-modes)
+* [Swagger API](https://github.com/DeltaEngine/LukeRobotArm/wiki/Swagger-API)
+* [Object Detection](https://github.com/DeltaEngine/LukeRobotArm/wiki/Object-Detection)
+* [Troubleshooting](https://github.com/DeltaEngine/LukeRobotArm/wiki/Troubleshooting)
+
+## Troubleshooting
+If you face any problems you can head to the Troubleshooting page.
+If you can't find a solution for your problem feel free to [contact us!](mohammed@deltaengine.net)
