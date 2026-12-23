@@ -8,8 +8,8 @@ this if you want to change the firmware. To use the robot, no installation is ne
 1. Install [PlatformIO](https://platformio.org) 6.1.19 or newer, for example as the pioarduino extension
    of VS Code. The first build downloads the compiler and the Arduino framework (about 0.8 GB on Windows).
 2. `pio run -e release` in this folder. `-e debug` adds messages on the serial port.
-3. Connect USB-C and the 12 V supply, then `pio run -e release -t upload`. USB alone starts the
-   controller, but the motors are not found without 12 V.
+3. Connect USB-C and the 24 V supply, then `pio run -e release -t upload`. USB alone starts the
+   controller, but the motors are not found without 24 V.
 
 On Windows do not start the first build from Git Bash, the installation of the compiler refuses it.
 
