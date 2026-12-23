@@ -7,7 +7,7 @@ Find out more at [LukeRobotArm.com](https://lukerobotarm.com) and get yours toda
 
 * [About Luke](#about-luke)
 * [Server](#server)
-* [Wiki](https://github.com/DeltaEngine/LukeRobotArm/wiki)
+* [Wiki](#wiki)
 
 
 ---
@@ -26,7 +26,7 @@ If you just want to use your Luke Robot Arm, you don't have to download anything
 Luke Robot Arm Server ESP32 Arduino Project. This is the heart of the robot arm, it is the server that controls the robot arm and communicates with the phone app. It is pretty dumb, low power and can stay on all the time. It just follows the instructions you give it, all the fancy stuff happens on the [LukeRobotArm.com](https://lukerobotarm.com) app, usually launched from a phone (Android or iOS), but can be also used from your laptop or PC (Windows, Mac, Linux) to control Luke.
 
 ## Wiki
-In the Wiki page you can find everything you need to get your Robot running, from getting it out of the box until it executes your commands.
+In the [Wiki page](https://github.com/DeltaEngine/LukeRobotArm/wiki) you can find everything you need to get your Robot running, from getting it out of the box until it executes your commands.
 * [Assembly](https://github.com/DeltaEngine/LukeRobotArm/wiki/Assembly)
 * [First setup](https://github.com/DeltaEngine/LukeRobotArm/wiki/First-setup)
 * [Camera Calibration](https://github.com/DeltaEngine/LukeRobotArm/wiki/Camera-Calibration)
