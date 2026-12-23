@@ -1,5 +1,5 @@
 has vertices Numbers
-constant Sides = 24
+constant Sides = 48
 constant VertexSize = 6
 constant corners = (-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5)
 constant quarter = 90
@@ -25,6 +25,17 @@ Cylinder Shape
 	mutable numbers = List(Number)
 	for Sides
 		numbers = numbers + Slice(Around(index), Around(index + 1))
+	Shape(numbers)
+Ring(near Number, far Number) Shape
+	Shape.Ring(2, 5).vertices.Length is Sides * 6 * VertexSize and Shape.Ring(2, 5).Farthest.IsNearlyEqual(5)
+	mutable numbers = List(Number)
+	for Sides
+		left = Around(index)
+		right = Around(index + 1)
+		start = Corner(left * near, Vector3.UnitZ)
+		end = Corner(right * far, Vector3.UnitZ)
+		numbers = numbers + start + Corner(left * far, Vector3.UnitZ) + end
+		numbers = numbers + start + end + Corner(right * near, Vector3.UnitZ)
 	Shape(numbers)
 Around(step Number) Vector3
 	Shape.Around(0) is Vector3.UnitX and Shape.Around(Sides / 4).DistanceTo(Vector3.UnitY) < 0.000001

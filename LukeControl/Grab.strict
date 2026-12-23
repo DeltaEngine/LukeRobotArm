@@ -1,14 +1,15 @@
 has kind = 0
 has offset = Vector3.Zero
+constant Idle = Grab(0)
 constant None = 0
 constant Flat = 1
 constant Lift = 2
-constant LiftDistance = 95
+constant LiftDistance = 300
 constant slack = 0.028
 constant steepest = 0.05
 constant hand = Vector3(100, 0, 50)
 constant above = Ray(Vector3(100, 0, 1000), Vector3(0, 0, -1))
-constant front = Ray(Vector3(100, -1000, 150), Vector3.UnitY)
+constant front = Ray(Vector3(100, -1000, 350), Vector3.UnitY)
 Start(ray, point Vector3) Grab
 	Grab.Start(above, hand).kind is Flat
 	Grab.Start(front, hand).kind is Lift
@@ -26,7 +27,7 @@ Miss(ray, point Vector3) Number
 	(point - ray.origin).Cross(ray.direction.Normalize).Length
 Move(ray, point Vector3) Vector3
 	Grab.Start(above, Vector3(110, 0, 50)).Move(above, hand).DistanceTo(Vector3(110, 0, 50)) < 0.001
-	Grab(Lift).Move(front, hand).DistanceTo(Vector3(100, 0, 150)) < 0.001
+	Grab(Lift).Move(front, hand).DistanceTo(Vector3(100, 0, 350)) < 0.001
 	Grab(None).Move(front, hand) is hand
 	kind is None then point else Point(ray, point) + offset
 Point(ray, point Vector3) Vector3
