@@ -8,7 +8,7 @@ constant Still = (0, 0, 0, 0, 0, 0, 0)
 constant columnSpeed = 144.9
 constant columnAcceleration = 600
 constant accelerationUnit = 100
-constant gripSteps = 40.76
+constant gripSteps = 23.08
 constant servoReach = 1.7578125
 constant columnReach = 1
 constant Standing = Drive(SimulatedArm.Lengths, SimulatedArm.Home, SimulatedArm.Home)
@@ -30,7 +30,7 @@ Step Drive
 	Drive(value, joints = Joints.Of(positions), speeds = moving)
 Fastest(index Number) Number
 	Going.Fastest(0).IsNearlyEqual(131.8359) and Standing.Fastest(1).IsNearlyEqual(85.69336)
-	Going.Fastest(2) is 144.9 and Going.Fastest(6).IsNearlyEqual(36.80079)
+	Going.Fastest(2) is 144.9 and Going.Fastest(6).IsNearlyEqual(64.9913)
 	share = percentage / 100
 	if index is Limits.ColumnIndex
 		return (columnSpeed * geometry.DcSpeedFactor * share).Maximum(0.1)

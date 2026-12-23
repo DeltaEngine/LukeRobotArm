@@ -14,13 +14,14 @@ The rules are those of the firmware "Luke Robot v3", r161. Its files are named b
 | `Planner` | checks a motion before it starts, 64 points of each path | motion.cpp:180-300 |
 | `MotionQueue` | 16 motions of 16 commands | motion.h:164-227 |
 | `Axis`, `Drive`, `SimulatedArm` | the arm in steps of 25 ms, reached, settled, stalled | motion.cpp:455-515, 594-684 |
-| `PositionReport` | the JSON of `/position`, with the motor names of the API description | motion.cpp:749-852 |
+| `PositionReport` | the JSON of `/position` | motion.cpp:749-852 |
 
 Joints: `base`, `arm`, `roll`, `pitch` and `yaw` in degrees (j1 to j5), `column` in millimetres (p), `grip` in percent.
 
 ## What is assumed
 
-- r161 names three motors "Wrist roll", "Wrist pitch" and "Wrist yaw", its own API description says "Hand rotation", "Hand pitch" and "Gripper rotation". `PositionReport` follows the description.
+- r161 names three motors "Wrist roll", "Wrist pitch" and "Wrist yaw", its own API description says "Hand rotation", "Hand pitch" and "Gripper rotation". `PositionReport` follows the robot.
+- The gripper has 2308 motor steps from closed to open. That was measured on one robot; each one finds its own range when it is calibrated, and is faster or slower with it.
 - Only the robot knows its lengths. `SimulatedArm.Lengths` and `SimulatedArm.ThreeAxis` stand in for a robot in the simulated arm, the fake robot and the tests, nowhere else.
 - `ServoRange` holds the only copy of the joint limits. `GET /parameters` does not give them yet; when it does, the copy goes.
 - The limits are those of an arm that is not calibrated. A real arm stores its own, narrower ones: pass them to `Limits`.

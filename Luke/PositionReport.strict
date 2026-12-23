@@ -1,6 +1,6 @@
 has arm = SimulatedArm.Ready
 constant nameField = "name"
-constant motors = ("Base", "Arm", "Hand rotation", "Hand pitch", "Gripper rotation")
+constant motors = ("Base", "Arm", "Wrist roll", "Wrist pitch", "Wrist yaw")
 constant motorIndices = (0, 1, 3, 4, 5)
 constant Resting = PositionReport(SimulatedArm.Ready)
 constant Busy = PositionReport(SimulatedArm.Ready.Submit(SimulatedArm.Reaching).Submit(SimulatedArm.Reaching))

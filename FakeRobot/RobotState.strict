@@ -25,8 +25,6 @@ constant Stalled = Start.Ask("/fake/stalled", "")
 constant raising = "{\"commands\":[{\"type\":\"joints\",\"p\":200}]}"
 constant columnIndex = 2
 constant identityPath = "/.well-known/luke"
-constant described = ("Hand rotation", "Hand pitch", "Gripper rotation")
-constant named = ("Wrist roll", "Wrist pitch", "Wrist yaw")
 constant limited = ("j1", "j2", "", "j3", "j4", "j5")
 constant parametersPath = "/parameters"
 constant swaggerPath = "/swagger"
@@ -79,20 +77,12 @@ Show(path Text) HttpReply
 	Start.Show("/position").body is PositionReport(Start.arm).Written.text
 	if path is
 		"/status" then HttpReply(HttpReply.Fine, Status.text)
-		"/position" then HttpReply(HttpReply.Fine, Position)
+		"/position" then HttpReply(HttpReply.Fine, PositionReport(arm).Written.text)
 		identityPath then Identity
 		parametersPath then ShownParameters
 		swaggerPath then HttpReply(HttpReply.Fine, swaggerPage, HttpReply.Html)
 		"/" then HttpReply(HttpReply.Moved, swaggerPath)
 		else HttpReply.Failed(HttpReply.Missing, notFound)
-Position Text
-	Start.Position.IndexOf("Hand pitch") > 0 and Next.Position.IndexOf("Hand pitch") < 0
-	Json(Next.Position)("motors").Elements(3)("name") to Text is "Wrist pitch"
-	mutable text = PositionReport(arm).Written.text
-	if isNext
-		for described
-			text = text.Replace(value, named(index))
-	text
 Identity HttpReply
 	Start.Identity.status is 404
 	Json(Next.Identity.body)("ready").text is "true" and Json(Next.Identity.body)("api") to Text is "4.1.0"

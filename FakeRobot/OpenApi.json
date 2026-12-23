@@ -168,9 +168,9 @@
               "enum": [
                "Base",
                "Arm",
-               "Hand rotation",
-               "Hand pitch",
-               "Gripper rotation",
+               "Wrist roll",
+               "Wrist pitch",
+               "Wrist yaw",
                "Gripper"
               ]
              },
