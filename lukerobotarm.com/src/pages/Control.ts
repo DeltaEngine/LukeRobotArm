@@ -8,6 +8,7 @@ import {
   getHost,
   isConnected,
   isVirtual,
+  onArm,
   onStatus,
   send,
   sendCommand,
@@ -122,6 +123,29 @@ export default function Connect() {
     });
   });
 
+  const releaseBtn = container.querySelector('#releaseBtn') as HTMLButtonElement;
+  const armText = container.querySelector('#armText') as HTMLElement;
+  const unsubArm = onArm(({ needsRelease, text, limits }) => {
+    releaseBtn.hidden = !needsRelease;
+    if (armText.textContent !== text) armText.textContent = text;
+    catalog().control.joints.forEach((j) => {
+      const slider = container.querySelector(`#slider-${j.id}`) as HTMLInputElement;
+      const range = limits?.[j.id] ?? j;
+      slider.min = String(Math.ceil(range.min));
+      slider.max = String(Math.floor(range.max));
+      jointState[j.id] = Number(slider.value);
+      (container.querySelector(`#val-${j.id}`) as HTMLElement).textContent = slider.value;
+    });
+  });
+
+  container.querySelector('#stopBtn')?.addEventListener('click', () => {
+    sendCommand('stop');
+  });
+
+  releaseBtn.addEventListener('click', () => {
+    sendCommand('release');
+  });
+
   container.querySelector('#sendJointsBtn')?.addEventListener('click', () => {
     send({ command: 'set_joints', joints: { ...jointState } });
   });
@@ -198,6 +222,7 @@ export default function Connect() {
   (container as any)._cleanup = () => {
     window.clearTimeout(searchTimer);
     unsubStatus();
+    unsubArm();
   };
   return container;
 }

@@ -17,5 +17,9 @@ These paths exist only here, all with POST:
 | `/fake/lost/3` | no answer for 3 seconds, the arm goes on moving |
 | `/fake/stall` | the base is blocked, so a motion that turns it fails after 2.5 seconds |
 | `/fake/starting` | the robot is not ready yet |
+| `/fake/next` | from now on it answers like the coming API: `/stop`, `/release`, `stopped` and `release_needed` in `/status`, `jointLimits` in `/parameters` |
+| `/fake/waiting` | the coming API, and the robot waits for `/release` after a restart |
+
+It starts with the API 4.0.0, `/fake/reset` goes back to it.
 
 Known differences from the robot: the motor names are those of the description, `/identify_gripper` always finds the three-axis gripper, `/calibrate_gripper` does nothing, and the text after "Malformed JSON" is always `InvalidInput`.

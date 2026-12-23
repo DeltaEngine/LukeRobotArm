@@ -7,7 +7,11 @@ type Position = {
 };
 type Command = Record<string, unknown>;
 type Motion = { mode?: string; description?: string; commands?: Command[] };
-type Events = { up: () => void; down: () => void; log: (line: string) => void };
+type Range = { min: number; max: number };
+/** What the page shows about the robot. `limits` in degrees by slider of the page, null when the robot does not send them. */
+export type Arm = { needsRelease: boolean; text: string; limits: Record<string, Range> | null };
+export const NO_ARM: Arm = { needsRelease: false, text: '', limits: null };
+type Events = { up: () => void; down: () => void; log: (line: string) => void; arm: (arm: Arm) => void };
 
 const BASE = '/robot';
 const STEP_MM = 30;
@@ -28,9 +32,9 @@ const DIRECTIONS: Record<string, [number, number, number]> = {
 class Refused extends Error {}
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function ask(path: string, body?: unknown): Promise<any> {
+async function ask(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<any> {
   const response = await fetch(BASE + path, {
-    method: body ? 'POST' : 'GET',
+    method,
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
@@ -38,7 +42,7 @@ async function ask(path: string, body?: unknown): Promise<any> {
   });
   const text = await response.text();
   if (response.status >= 500) throw new Error(`No answer (${response.status})`);
-  if (!response.ok) throw new Refused(JSON.parse(text).error);
+  if (!response.ok) throw new Refused(text.startsWith('{') ? JSON.parse(text).error : `Refused (${response.status})`);
   return text ? JSON.parse(text) : {};
 }
 
@@ -59,6 +63,12 @@ function stops(last: Position | null): Motion[] {
   const commands: Command[] = [{ type: 'joints', [hand ?? 'j3']: hand ? pose[hand] : 0 }];
   if (percent !== undefined) commands.push({ type: 'grip', percent });
   return commands.map((command) => ({ mode: 'replace', description: 'Stop', commands: [command] }));
+}
+
+/** Slider j4 of the page turns the hand, the robot calls that joint j3. */
+async function readLimits(): Promise<Arm['limits']> {
+  const { jointLimits: limits } = await ask('/parameters');
+  return limits ? Object.fromEntries([['j1', limits.j1], ['j2', limits.j2], ['j4', limits.j3]].filter(([, range]) => range)) : null;
 }
 
 async function home(): Promise<Motion> {
@@ -104,13 +114,17 @@ async function toMotion(payload: any): Promise<Motion> {
 
 const isStop = (payload: any) => payload.command === 'stop' || (payload.command === 'move' && payload.direction === 'stop');
 
-export function openHttp({ up, down, log }: Events) {
+export function openHttp({ up, down, log, arm }: Events) {
   let isOpen = true;
   let isUp = false;
   let timer: ReturnType<typeof setTimeout>;
   let issuedStops = 0;
   let isSending = false;
   let last: Position | null = null;
+  let hasStop: boolean | undefined;
+  let hasLimits = false;
+  let limits: Arm['limits'] = null;
+  let refusal = '';
   let work: Promise<void> = Promise.resolve();
 
   function report(isAnswering: boolean) {
@@ -119,11 +133,27 @@ export function openHttp({ up, down, log }: Events) {
     (isUp ? up : down)();
   }
 
+  async function look() {
+    const status = await ask('/status');
+    hasStop = status.stopped !== undefined;
+    if (status.status !== 'Ready') hasLimits = false;
+    else if (!hasLimits) {
+      limits = await readLimits();
+      hasLimits = true;
+    }
+    const needsRelease = Boolean(status.release_needed ?? status.stopped);
+    const lines = [...(status.errors ?? []), refusal].filter(Boolean);
+    if (needsRelease && !lines.length) lines.push('Stopped. Look at the robot, then press Release.');
+    if (isOpen) arm({ needsRelease, text: lines.join('\n'), limits });
+  }
+
   async function poll() {
     try {
       last = await ask('/position');
+      await look();
       report(true);
     } catch {
+      hasLimits = false;
       report(false);
     }
     if (isOpen) timer = setTimeout(poll, POLL_MS);
@@ -133,28 +163,35 @@ export function openHttp({ up, down, log }: Events) {
   async function run(payload: any, issued: number) {
     try {
       if (issued !== issuedStops) return;
-      const motion = await toMotion(payload);
+      const isRelease = payload.command === 'release';
+      const motion = isRelease ? undefined : await toMotion(payload);
       if (!isOpen || issued !== issuedStops) return;
       isSending = true;
-      log(`📥 ${JSON.stringify(await ask('/move', motion))}`);
+      log(`📥 ${JSON.stringify(await ask(isRelease ? '/release' : '/move', motion, 'POST'))}`);
+      refusal = '';
     } catch (error) {
+      refusal = error instanceof Refused ? error.message : '';
       log(`⚠️ ${(error as Error).message}`);
     } finally {
       isSending = false;
     }
+    look().catch(() => {});
   }
 
-  /** Repeats until the robot answers. A refused stop is tried with the other command. */
+  /** Repeats until the robot answers. A refused stop is tried with the next way: /stop only exists in newer robots. */
   async function stop(issued: number) {
-    const motions = stops(last);
+    const ways: [string, Motion?][] = stops(last).map((motion) => ['/move', motion]);
+    ways.splice(hasStop === false ? ways.length : 0, 0, ['/stop']);
     for (const end = Date.now() + STOP_MS; Date.now() < end && issued === issuedStops;) {
       try {
-        log(`📥 ${JSON.stringify(await ask('/move', motions[0]))}`);
+        log(`📥 ${JSON.stringify(await ask(...ways[0], 'POST'))}`);
+        refusal = '';
+        look().catch(() => {});
         return;
       } catch (error) {
         log(`⚠️ Stop: ${(error as Error).message}`);
-        if (error instanceof Refused) motions.shift();
-        if (!motions.length) break;
+        if (error instanceof Refused) ways.shift();
+        if (!ways.length) break;
         await wait(RETRY_MS);
       }
     }

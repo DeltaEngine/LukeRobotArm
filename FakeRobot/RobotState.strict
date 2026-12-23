@@ -4,12 +4,22 @@ has color Texts
 has isReady = true
 has lostUntil = -1
 has reply = HttpReply.Empty
+has isNext = false
+has isStopped = false
+has warning = ""
 constant faulted = ("255", "0", "0", "blink")
+constant halted = ("255", "0", "0", "solid")
 constant Start = RobotState(SimulatedArm.Of(SimulatedArm.ThreeAxis), color = ("255", "255", "255", "solid"))
 constant pick = "{\"description\":\"Pick\",\"commands\":[{\"type\":\"joints\",\"j1\":20},{\"type\":\"grip\",\"percent\":50}]}"
 constant Moving = Start.Ask("/move", pick)
 constant Broken = Start.Ask("/fake/stall", "").Ask("/move", pick).After(6)
-constant conflicts = ("Motion queue is full", "Resume requires", "use replace to retry")
+constant conflicts = ("Motion queue is full", "Resume requires", "use replace to retry", "POST /release")
+constant Next = Start.Ask("/fake/next", "")
+constant Halting = Next.Ask("/move", pick).After(0.5).Ask("/stop", "")
+constant stopPath = "/stop"
+constant releasePath = "/release"
+constant unclear = "Base angle unknown after a restart. Clear the area, then /release: the base turns slowly to its end stop"
+constant limited = ("j1", "j2", "", "j3", "j4", "j5")
 constant parametersPath = "/parameters"
 constant swaggerPath = "/swagger"
 constant notFound = "Endpoint not found; see /swagger"
@@ -37,8 +47,22 @@ Answer(request HttpRequest) RobotState
 		return Fake(request.Path.Split("/"))
 	if request.Path is "/identify_gripper" or request.Path is calibratePath
 		return RobotState(value, reply = Gripper(request.Path))
+	if isNext and request.Path is in (stopPath, releasePath)
+		return request.Path is stopPath then Halt else Free
 	isKnown = request.Path is in (movePath, colorPath, parametersPath)
 	isKnown then Take(request) else Refuse(HttpReply.Missing, notFound)
+Halt RobotState
+	Halting.isStopped and Halting.After(3).arm.IsResting and Halting.reply.status is 200
+	Start.Ask("/stop", "").reply.status is 404
+	RobotState(value, arm = arm.Stopped, isStopped = true, reply = Say("Stopped; POST /release allows moving again"))
+Free RobotState
+	Halting.Ask("/move", pick).reply is HttpReply.Failed(409, "Stopped; POST /release before moving")
+	Halting.Ask("/release", "").Ask("/move", pick).reply.status is 200
+	Start.Ask("/fake/waiting", "").Ask("/release", "").isReady
+	RobotState(value, isStopped = false, isReady = isReady or warning is not "", warning = "", reply = Say("Released"))
+Say(message Text) HttpReply
+	Start.Say("Hi").body is "{\"message\":\"Hi\"}"
+	HttpReply(HttpReply.Fine, JsonWriter.Object.With("message", message).text)
 Refuse(status Number, reason Text) RobotState
 	Start.Refuse(400, "No").reply is HttpReply.Failed(400, "No")
 	RobotState(value, reply = HttpReply.Failed(status, reason))
@@ -55,17 +79,32 @@ Show(path Text) HttpReply
 ShownParameters HttpReply
 	Start.ShownParameters.body is ParameterSet.Active.Written.text
 	Start.Ask("/fake/starting", "").ShownParameters.status is 409
+	Json(Next.ShownParameters.body)("jointLimits")("j4")("max") to Number is 87.890625
 	missing = HttpReply.Failed(HttpReply.Conflict, uninitialized)
-	isReady then HttpReply(HttpReply.Fine, parameters.Written.text) else missing
+	written = isNext then parameters.Written.With("jointLimits", JointLimits) else parameters.Written
+	isReady then HttpReply(HttpReply.Fine, written.text) else missing
+JointLimits JsonWriter
+	Json(Start.JointLimits.text).Keys.Length is 5
+	mutable written = JsonWriter.Object
+	for limited
+		if value is not ""
+			range = JsonWriter.Object.With("min", arm.limits.Lowest(index)).With("max", arm.limits.Highest(index))
+			written = written.With(value, range)
+	written
 Status JsonWriter
 	Json(Start.Status.text)("status") to Text is "Ready" and Json(Broken.Status.text)("status") to Text is "Failed"
 	Json(Broken.Status.text)("errors").Elements.First to Text is Broken.arm.failure
-	hasFailed = arm.failure is not ""
-	errors = hasFailed then JsonWriter.Array.With(arm.failure) else JsonWriter.Array
+	Json(Halting.Status.text)("stopped").text is "true" and Json(Start.Status.text)("stopped").text is ""
+	Json(Start.Ask("/fake/waiting", "").Status.text)("errors").Elements.First to Text is unclear
+	reason = arm.failure + warning
+	hasFailed = reason is not ""
+	errors = hasFailed then JsonWriter.Array.With(reason) else JsonWriter.Array
 	started = JsonWriter.Object.With("errors", errors).With(
 		"status", hasFailed then "Failed" else isReady then "Ready" else "Initializing")
 	found = started.With("ip", local).With("servo_motors", 6).With("dc_motor", true)
-	found.With("color", LightRequest.Write(hasFailed then faulted else color)).With("vision_ip", local)
+	light = hasFailed then faulted else isStopped then halted else color
+	shown = found.With("color", LightRequest.Write(light)).With("vision_ip", local)
+	isNext then shown.With("stopped", isStopped).With("release_needed", isStopped) else shown
 Gripper(path Text) HttpReply
 	Start.Gripper("/identify_gripper").body is "{\"detected\":true,\"gripper\":3,\"gripperHeight\":237.55}"
 	Start.Gripper("/calibrate_gripper").body is "{\"message\":\"Gripper calibration started\"}"
@@ -82,6 +121,8 @@ Fake(parts Texts) RobotState
 		"reset" then RobotState(Start, arm = SimulatedArm(Start.arm, now = arm.now), reply = done.reply)
 		"stall" then RobotState(done, arm = SimulatedArm(arm, drive = Drive(arm.drive, blocked = 0)))
 		"starting" then RobotState(done, isReady = false)
+		"next" then RobotState(done, isNext = true)
+		"waiting" then RobotState(done, isNext = true, isReady = false, isStopped = true, warning = unclear)
 		"lost" then done.Lose(parts.Last)
 		else Refuse(HttpReply.Missing, unknownFault)
 Lose(duration Text) RobotState
@@ -122,6 +163,8 @@ Move(body Text) RobotState
 Plan(motion) SimulatedArm
 	Start.Plan(Motion.Read(pick)).queue.motions.Length is 1
 	Start.Ask("/fake/starting", "").Plan(Motion.Read(pick)) is Error("Robot is initializing")
+	if isStopped
+		return Error("Stopped; POST /release before moving")
 	isReady then arm.Submit(motion) else Error("Robot is initializing")
 IsConflict(reason Text) Boolean
 	Start.IsConflict("Motion queue is full (16 motions)") and Start.IsConflict(Planner.Outside) is false

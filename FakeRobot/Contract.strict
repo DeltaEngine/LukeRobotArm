@@ -26,6 +26,8 @@ constant gives = " gives "
 constant pathsField = "paths"
 constant contentField = "content"
 constant resetPath = "/fake/reset"
+constant stopPath = "/stop"
+constant releasePath = "/release"
 constant raising = "{\"gripperHeight\":240}"
 Run(chosen = FakeRobot.Port) slow
 	problems = Contract(chosen, Json(File(FakeRobot.Description).ReadText)).Problems
@@ -39,7 +41,7 @@ Problems Texts slow
 	if Restart is not fine
 		return List(Text) + "no fake robot on port " + port
 	found = Described + Listed + Refuse(movePath, refusedMoves) + Refuse("/color", refusedColors)
-	found + Refuse(parametersPath, refusedValues) + Busy + Full + Failed + Lost
+	found + Refuse(parametersPath, refusedValues) + Busy + Full + Failed + Lost + Halted
 Ask(method Text, path Text, body = "") HttpResponse slow
 	contract.Ask("GET", statusPath).status is 0
 	response = Http.Fetch(method, "http://127.0.0.1:" + port + path, body, "Content-Type: application/json", patience)
@@ -120,3 +122,13 @@ Lost Texts slow
 	lost = Expect(0, get, statusPath)
 	Process.Wait(lostSeconds)
 	started + lost + Expect(fine, get, statusPath) + Expect(conflict, post, parametersPath, raising)
+Halted Texts slow
+	contract.Halted.Length is 9
+	ignore(Restart)
+	before = Expect(missing, post, stopPath) + Expect(fine, post, "/fake/next") + Expect(fine, post, movePath, slow)
+	during = before + Expect(fine, post, stopPath) + Expect(conflict, post, movePath, slow)
+	isShown = Json(Ask(get, statusPath).body)("stopped").text is "true"
+	hasLimits = Json(Ask(get, parametersPath).body)("jointLimits").Keys.Length is 5
+	shown = isShown and hasLimits then List(Text) else List(Text) + "the stop or the joint limits are not shown"
+	after = Expect(fine, post, releasePath) + Expect(fine, post, movePath, slow)
+	during + shown + after + Expect(fine, post, resetPath)

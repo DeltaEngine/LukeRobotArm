@@ -5,15 +5,24 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isStop = (motion) => motion.description === 'Stop';
 const { openHttp } = await import(new URL(process.argv[2] ?? '../src/robotHttp.ts', import.meta.url));
 
-/** `delays` in ms per path, `lost` drops requests, `refuse` answers 400. Commands take effect when they arrive. */
-async function robot({ delays = {}, arrives = 0, refuse = () => false }, use) {
+/** `delays` in ms per path, `lost` drops requests, `refuse` answers 400, `next` knows /stop. Commands take effect when they arrive. */
+async function robot({ delays = {}, arrives = 0, refuse = () => false, next = false }, use) {
   const taken = [];
-  const state = { lost: false, delays };
-  globalThis.fetch = async (url, { body, signal }) => {
+  const state = { lost: false, delays, stopped: false, errors: [], paths: [] };
+  globalThis.fetch = async (url, { body, signal, method }) => {
     const path = url.replace('/robot', '');
     const motion = body ? JSON.parse(body) : null;
     const answer = (status, value) => new Response(JSON.stringify(value), { status });
     if (state.lost) throw new TypeError('lost');
+    if (method === 'POST') state.paths.push(path);
+    if (path === '/stop' || path === '/release') {
+      if (!next) return answer(404, { error: 'Endpoint not found; see /swagger' });
+      await wait(path === '/release' ? arrives : 0);
+      state.stopped = path === '/stop';
+      return answer(200, { message: '' });
+    }
+    if (path === '/status') return answer(200, { status: 'Ready', errors: state.errors, ...(next && { stopped: state.stopped, release_needed: state.stopped }) });
+    if (motion && state.stopped) return answer(409, { error: 'Stopped; POST /release before moving' });
     if (motion) {
       if (!isStop(motion)) await wait(arrives);
       if (refuse(motion)) return answer(400, { error: 'refused' });
@@ -21,14 +30,14 @@ async function robot({ delays = {}, arrives = 0, refuse = () => false }, use) {
     }
     await wait(state.delays[path] ?? 0);
     signal?.throwIfAborted();
-    if (path === '/parameters') return answer(200, { movableZDistance: 420 });
+    if (path === '/parameters') return answer(200, { movableZDistance: 420, ...(next && { jointLimits: { j1: { min: -170, max: 160 }, j3: { min: -90, max: 80 } } }) });
     return answer(200, motion ? { motions: 1, description: '' } : {
       cartesian_mm: { x: 300, y: 0, z: 100 }, column_height_mm: 185,
       motors: [{ name: 'Base', angle: 20 }, { name: 'Hand rotation', angle: 5 }, { name: 'Gripper', percent: 40 }],
     });
   };
   const lines = [];
-  const http = openHttp({ up() {}, down() {}, log: (line) => lines.push(line) });
+  const http = openHttp({ up() {}, down() {}, log: (line) => lines.push(line), arm: (next) => { state.arm = next; } });
   await wait(30);
   try { await use({ http, taken, state, lines }); } finally { http.close(); }
 }
@@ -79,6 +88,45 @@ const checks = {
     await wait(300);
     assert.deepEqual(last(taken)?.commands, [{ type: 'grip', percent: 40 }]);
   }),
+  'a robot with /stop gets it and shows the release': () => robot({ next: true }, async ({ http, state }) => {
+    http.send({ command: 'stop' });
+    await wait(50);
+    assert.deepEqual(state.paths, ['/stop']);
+    assert.ok(state.arm.needsRelease);
+    http.send({ command: 'home' });
+    await wait(50);
+    assert.match(state.arm.text, /POST \/release before moving/);
+    http.send({ command: 'release' });
+    await wait(50);
+    assert.ok(!state.arm.needsRelease && !state.arm.text);
+    http.send({ command: 'home' });
+    await wait(50);
+    assert.deepEqual(state.paths, ['/stop', '/move', '/release', '/move']);
+  }),
+  'a stop before the first status finds the right way': () => robot({ next: true, delays: { '/status': 200 } }, async ({ http, state }) => {
+    http.send({ command: 'stop' });
+    await wait(50);
+    assert.ok(state.stopped);
+  }),
+  'a stop after a release on its way wins': () => robot({ next: true, arrives: 100 }, async ({ http, state }) => {
+    http.send({ command: 'stop' });
+    await wait(50);
+    http.send({ command: 'release' });
+    await wait(20);
+    http.send({ command: 'stop' });
+    await wait(300);
+    assert.ok(state.stopped);
+  }),
+  'what the robot asks for is shown': () => robot({ next: true }, async ({ state }) => {
+    state.stopped = true;
+    state.errors = ['Clear the area, then /release'];
+    await wait(1100);
+    assert.deepEqual([state.arm.needsRelease, state.arm.text], [true, 'Clear the area, then /release']);
+  }),
+  'limits come from the robot, if it has them': async () => {
+    await robot({ next: true }, async ({ state }) => assert.deepEqual(state.arm.limits, { j1: { min: -170, max: 160 }, j4: { min: -90, max: 80 } }));
+    await robot({}, async ({ state }) => assert.deepEqual([state.arm.limits, state.arm.needsRelease], [null, false]));
+  },
 };
 let failed = 0;
 for (const [name, check] of Object.entries(checks)) {

@@ -1,5 +1,5 @@
 /** Shared connection state for talking to a Luke robot over WebSocket. */
-import { openHttp } from './robotHttp';
+import { NO_ARM, openHttp, type Arm } from './robotHttp';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -20,12 +20,19 @@ let virtual = false;
 
 const statusListeners = new Set<StatusListener>();
 const messageListeners = new Set<MessageListener>();
+const armListeners = new Set<(arm: Arm) => void>();
+let arm = NO_ARM;
 const logLines: string[] = [];
 
 function setStatus(next: ConnectionStatus, detail?: string) {
   status = next;
   if (detail) log(detail);
   statusListeners.forEach((fn) => fn(status, detail));
+}
+
+function setArm(next: Arm) {
+  arm = next;
+  armListeners.forEach((fn) => fn(arm));
 }
 
 export function log(msg: string) {
@@ -74,6 +81,12 @@ export function onStatus(listener: StatusListener): () => void {
   return () => statusListeners.delete(listener);
 }
 
+export function onArm(listener: (arm: Arm) => void): () => void {
+  armListeners.add(listener);
+  listener(arm);
+  return () => armListeners.delete(listener);
+}
+
 export function onMessage(listener: MessageListener): () => void {
   messageListeners.add(listener);
   return () => messageListeners.delete(listener);
@@ -94,6 +107,7 @@ export function connect(customHost?: string): void {
       up: () => setStatus('connected', '✅ Connected to the fake robot'),
       down: () => setStatus('error', '❌ The robot does not answer'),
       log,
+      arm: setArm,
     });
     return;
   }
@@ -135,6 +149,7 @@ export function disconnect(logIt = true): void {
   if (USE_HTTP) {
     http?.close();
     http = null;
+    setArm(NO_ARM);
   }
   if (socket) {
     socket.onclose = null;
