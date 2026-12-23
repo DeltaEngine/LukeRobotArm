@@ -112,6 +112,10 @@ export default defineConfig(({ mode }) => {
   const mongoUrl = env.LUKE_MONGO_URL || process.env.LUKE_MONGO_URL || '';
   const debug = mode !== 'production';
   return {
+    // `--mode fake`: the pages talk to ../FakeRobot on this computer, never to a real robot.
+    server: mode === 'fake'
+      ? { proxy: { '/robot': { target: 'http://127.0.0.1:8147', rewrite: (path) => path.replace(/^\/robot/, '') } } }
+      : undefined,
     plugins: [lukeChatPlugin(apiKey, debug, mongoUrl), simulatorPlugin, VitePWA({
       // Activate updates after existing windows close; never reload during robot control.
       registerType: 'prompt',

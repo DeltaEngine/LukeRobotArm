@@ -1,4 +1,5 @@
 /** Shared connection state for talking to a Luke robot over WebSocket. */
+import { openHttp } from './robotHttp';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -8,8 +9,11 @@ export type MessageListener = (message: string) => void;
 const DEFAULT_HOST = '192.168.4.1';
 const WS_PATH = '/ws';
 const STORAGE_KEY = 'luke-robot-host';
+// Only `npx vite --mode fake`: HTTP to the fake robot in ../FakeRobot. Constant false in the build for visitors.
+const USE_HTTP = import.meta.env.MODE === 'fake';
 
 let socket: WebSocket | null = null;
+let http: ReturnType<typeof openHttp> | null = null;
 let status: ConnectionStatus = 'disconnected';
 let host = localStorage.getItem(STORAGE_KEY) || DEFAULT_HOST;
 let virtual = false;
@@ -49,6 +53,7 @@ export function getStatus(): ConnectionStatus {
 }
 
 export function isConnected(): boolean {
+  if (USE_HTTP && http) return http.isUp();
   return virtual || socket?.readyState === WebSocket.OPEN;
 }
 
@@ -83,6 +88,15 @@ export function connect(customHost?: string): void {
   }
 
   disconnect(false);
+  if (USE_HTTP) {
+    setStatus('connecting', '🔌 Connecting to the fake robot…');
+    http = openHttp({
+      up: () => setStatus('connected', '✅ Connected to the fake robot'),
+      down: () => setStatus('error', '❌ The robot does not answer'),
+      log,
+    });
+    return;
+  }
   setStatus('connecting', `🔌 Connecting to ${host}…`);
 
   try {
@@ -118,6 +132,10 @@ export function connect(customHost?: string): void {
 
 export function disconnect(logIt = true): void {
   virtual = false;
+  if (USE_HTTP) {
+    http?.close();
+    http = null;
+  }
   if (socket) {
     socket.onclose = null;
     socket.close();
@@ -134,6 +152,11 @@ export function send(payload: unknown): boolean {
   if (virtual) {
     const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
     log(`📤 ${data}`);
+    return true;
+  }
+  if (USE_HTTP && http?.takes(payload)) {
+    http.send(payload);
+    log(`📤 ${JSON.stringify(payload)}`);
     return true;
   }
   if (socket?.readyState !== WebSocket.OPEN) {

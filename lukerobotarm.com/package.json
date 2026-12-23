@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "deploy": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy-iis.ps1",
     "luke-chat-check": "node server/luke-chat.mjs --self-check",
+    "stop-check": "node --experimental-strip-types --no-warnings scripts/stop-check.mjs",
     "prices-check": "node server/prices.mjs --self-check",
     "luke-chat": "node server/luke-chat.mjs --listen",
     "luke-ping": "curl.exe -s http://localhost:5173/api/luke-session"

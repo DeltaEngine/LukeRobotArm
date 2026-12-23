@@ -1,0 +1,187 @@
+/** Turns the commands of the pages into the robot's HTTP API 4.0.0. Only used with `vite --mode fake`. */
+
+type Position = {
+  cartesian_mm: { x: number; y: number; z: number };
+  column_height_mm: number;
+  motors: { name: string; angle?: number; percent?: number }[];
+};
+type Command = Record<string, unknown>;
+type Motion = { mode?: string; description?: string; commands?: Command[] };
+type Events = { up: () => void; down: () => void; log: (line: string) => void };
+
+const BASE = '/robot';
+const STEP_MM = 30;
+const POLL_MS = 1000;
+const TIMEOUT_MS = 3000;
+const STOP_MS = 15000;
+const RETRY_MS = 100;
+// The firmware r161 and its own API description name the wrist motors differently.
+const JOINTS: Record<string, string> = {
+  Base: 'j1', Arm: 'j2',
+  'Hand rotation': 'j3', 'Hand pitch': 'j4', 'Gripper rotation': 'j5',
+  'Wrist roll': 'j3', 'Wrist pitch': 'j4', 'Wrist yaw': 'j5',
+};
+const DIRECTIONS: Record<string, [number, number, number]> = {
+  forward: [1, 0, 0], back: [-1, 0, 0], left: [0, 1, 0], right: [0, -1, 0], up: [0, 0, 1], down: [0, 0, -1],
+};
+
+class Refused extends Error {}
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function ask(path: string, body?: unknown): Promise<any> {
+  const response = await fetch(BASE + path, {
+    method: body ? 'POST' : 'GET',
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const text = await response.text();
+  if (response.status >= 500) throw new Error(`No answer (${response.status})`);
+  if (!response.ok) throw new Refused(JSON.parse(text).error);
+  return text ? JSON.parse(text) : {};
+}
+
+function measuredPose(position: Position): Command {
+  const pose: Command = { type: 'joints', p: position.column_height_mm };
+  for (const motor of position.motors) if (JOINTS[motor.name]) pose[JOINTS[motor.name]] = motor.angle;
+  return pose;
+}
+
+/**
+ * `replace` ends all work at once. Its command must be valid and must not move the arm: the last known angle of one
+ * hand motor, or the gripper. The position is not asked for first, the arm would move on until the answer is there.
+ */
+function stops(last: Position | null): Motion[] {
+  const pose = last ? measuredPose(last) : {};
+  const hand = ['j3', 'j4', 'j5'].find((joint) => pose[joint] !== undefined);
+  const percent = last?.motors.find((motor) => motor.name === 'Gripper')?.percent;
+  const commands: Command[] = [{ type: 'joints', [hand ?? 'j3']: hand ? pose[hand] : 0 }];
+  if (percent !== undefined) commands.push({ type: 'grip', percent });
+  return commands.map((command) => ({ mode: 'replace', description: 'Stop', commands: [command] }));
+}
+
+async function home(): Promise<Motion> {
+  const [position, parameters] = await Promise.all([ask('/position'), ask('/parameters')]);
+  const pose = measuredPose(position);
+  for (const joint of Object.keys(pose)) if (joint !== 'type') pose[joint] = 0;
+  pose.p = parameters.movableZDistance / 2;
+  return { mode: 'replace', description: 'Home', commands: [pose, { type: 'grip', percent: 10 }] };
+}
+
+/** Sliders of the page: j3 is the column and j5 the gripper, both in percent, j4 turns the hand. */
+async function pose(joints: Record<string, number>): Promise<Motion> {
+  const { movableZDistance } = await ask('/parameters');
+  return {
+    description: 'Joint pose',
+    commands: [
+      { type: 'joints', j1: joints.j1, j2: joints.j2, p: (joints.j3 / 100) * movableZDistance, j3: joints.j4 },
+      { type: 'grip', percent: joints.j5 },
+    ],
+  };
+}
+
+async function step(direction: string): Promise<Motion> {
+  const [x, y, z] = DIRECTIONS[direction];
+  const at = (await ask('/position')).cartesian_mm;
+  return {
+    mode: 'replace', description: `Move ${direction}`,
+    commands: [{ type: 'move', x: at.x + x * STEP_MM, y: at.y + y * STEP_MM, z: at.z + z * STEP_MM }],
+  };
+}
+
+async function toMotion(payload: any): Promise<Motion> {
+  if (payload.commands || payload.mode) return payload;
+  switch (payload.command) {
+    case 'set_joints': return pose(payload.joints);
+    case 'home': case 'reset': return home();
+    case 'gripper': return { description: 'Gripper', commands: [{ type: 'grip', percent: payload.open ? 100 : 0 }] };
+    case 'move': if (DIRECTIONS[payload.direction]) return step(payload.direction); break;
+    case 'play': if (payload.sequence) return Array.isArray(payload.sequence) ? { commands: payload.sequence } : payload.sequence;
+  }
+  throw new Error('The HTTP API has no such command');
+}
+
+const isStop = (payload: any) => payload.command === 'stop' || (payload.command === 'move' && payload.direction === 'stop');
+
+export function openHttp({ up, down, log }: Events) {
+  let isOpen = true;
+  let isUp = false;
+  let timer: ReturnType<typeof setTimeout>;
+  let issuedStops = 0;
+  let isSending = false;
+  let last: Position | null = null;
+  let work: Promise<void> = Promise.resolve();
+
+  function report(isAnswering: boolean) {
+    if (!isOpen || isUp === isAnswering) return;
+    isUp = isAnswering;
+    (isUp ? up : down)();
+  }
+
+  async function poll() {
+    try {
+      last = await ask('/position');
+      report(true);
+    } catch {
+      report(false);
+    }
+    if (isOpen) timer = setTimeout(poll, POLL_MS);
+  }
+  void poll();
+
+  async function run(payload: any, issued: number) {
+    try {
+      if (issued !== issuedStops) return;
+      const motion = await toMotion(payload);
+      if (!isOpen || issued !== issuedStops) return;
+      isSending = true;
+      log(`📥 ${JSON.stringify(await ask('/move', motion))}`);
+    } catch (error) {
+      log(`⚠️ ${(error as Error).message}`);
+    } finally {
+      isSending = false;
+    }
+  }
+
+  /** Repeats until the robot answers. A refused stop is tried with the other command. */
+  async function stop(issued: number) {
+    const motions = stops(last);
+    for (const end = Date.now() + STOP_MS; Date.now() < end && issued === issuedStops;) {
+      try {
+        log(`📥 ${JSON.stringify(await ask('/move', motions[0]))}`);
+        return;
+      } catch (error) {
+        log(`⚠️ Stop: ${(error as Error).message}`);
+        if (error instanceof Refused) motions.shift();
+        if (!motions.length) break;
+        await wait(RETRY_MS);
+      }
+    }
+    if (issued === issuedStops) log('❌ No answer to the stop');
+  }
+
+  return {
+    isUp: () => isUp,
+    /** A stop is also tried when the robot seems lost. */
+    takes: (payload: any) => isUp || isStop(payload),
+    send(payload: any) {
+      if (payload.command === 'get_status') {
+        ask('/status').then((status) => log(`📥 ${JSON.stringify(status)}`), (error) => log(`⚠️ ${error.message}`));
+      } else if (isStop(payload)) {
+        // Waiting commands are dropped. One already on its way could arrive after the stop, so stop again behind it.
+        const issued = ++issuedStops;
+        const underway = isSending ? work : null;
+        const stopping = stop(issued);
+        work = underway ? Promise.all([stopping, underway]).then(() => stop(issued)) : stopping;
+      } else {
+        const issued = issuedStops;
+        work = work.then(() => run(payload, issued));
+      }
+    },
+    close() {
+      isOpen = false;
+      clearTimeout(timer);
+    },
+  };
+}
