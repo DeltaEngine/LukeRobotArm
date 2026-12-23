@@ -66,6 +66,7 @@ function page(result, step = 14) {
       clearTimeout: id => timers.delete(id),
       setTimeout: fn => { timers.set(1, fn); return 1; },
     },
+    live: { resumeIfDropped() {} },
     location: { hash: '#luke-step-14' },
     getHost: () => '', setHost: host => saved.push(host),
     discoverRobot: async () => { probes++; return typeof result === 'function' ? result() : result; },
