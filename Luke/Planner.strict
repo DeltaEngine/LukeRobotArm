@@ -81,6 +81,9 @@ All(commands List(Command)) Planner
 	Ready.All((Command.Grip(80), Command.Move(Vector3(900, 0, 0)))) is Error(Outside)
 	if commands.Length is 0 or commands.Length > Motion.MostCommands
 		return Error("Motion requires 1 to 16 commands")
+	Through(commands)
+Through(commands List(Command)) Planner
+	Ready.Through(List(Command)) is Ready and Ready.Through(List(Command) + Command.Grip(80)).joints.grip is 80
 	mutable planned = value
 	for commands
 		next = planned.After(value)

@@ -19,7 +19,8 @@ Range(index Number) ServoRange
 		else yaw
 IsValid(index Number, amount Number) Boolean
 	Firmware.IsValid(0, 182) and Firmware.IsValid(0, 183) is false
-	Firmware.IsValid(2, 0) and Firmware.IsValid(2, 370) and Firmware.IsValid(2, -1) is false and Firmware.IsValid(2, 371) is false
+	Firmware.IsValid(2, 0)
+	Firmware.IsValid(2, 370) and Firmware.IsValid(2, -1) is false and Firmware.IsValid(2, 371) is false
 	Firmware.IsValid(6, 100) and Firmware.IsValid(6, 101) is false and Firmware.IsValid(6, -1) is false
 	Firmware.IsValid(1, 0 / 0) is false
 	amount >= Lowest(index) and amount <= Highest(index)

@@ -1,0 +1,147 @@
+has document Json
+constant None = ""
+constant Sample = Schema(Json("{\"components\":{\"schemas\":{\"Grip\":{\"type\":\"number\",\"minimum\":0}}}}"))
+constant oneNumber = Json("{\"type\":\"object\",\"required\":[\"a\"],\"additionalProperties\":false,\"properties\":{\"a\":{\"$ref\":\"#/components/schemas/Grip\"}}}")
+constant either = Json("{\"oneOf\":[{\"required\":[\"a\"]},{\"required\":[\"b\"]}]}")
+constant any = Json("{\"anyOf\":[{\"required\":[\"a\"]},{\"required\":[\"b\"]}],\"not\":{\"required\":[\"c\"]}}")
+constant few = Json("{\"type\":\"array\",\"minItems\":1,\"maxItems\":2,\"items\":{\"type\":\"integer\"}}")
+constant named = Json("{\"type\":\"string\",\"maxLength\":3,\"enum\":[\"abc\",\"abcd\"]}")
+constant object = "object"
+constant array = "array"
+constant string = "string"
+constant number = "number"
+constant integer = "integer"
+constant marks = ("{", "[", "\"", "true", "false", "null")
+constant types = (object, array, string, "boolean", "boolean", "null")
+constant referenceField = "$ref"
+constant typeField = "type"
+constant itemsField = "items"
+constant forbiddenField = "not"
+constant oneOf = "oneOf"
+constant anyOf = "anyOf"
+constant allOf = "allOf"
+constant lowest = ("minimum", "minItems", "minProperties")
+constant highest = ("maximum", "maxItems", "maxLength")
+Find(item Json, rule Json, place = "body") Text
+	Sample.Find(Json("{\"a\":1}"), oneNumber) is None
+	Sample.Find(Json("{\"a\":-1}"), oneNumber) is "body.a is below 0"
+	Sample.Find(Json("null"), Json("{\"type\":\"object\",\"nullable\":true}")) is None
+	if rule(referenceField).text is not ""
+		return Find(item, Resolve(rule(referenceField) to Text), place)
+	if item.text.Trim is "null" and rule("nullable").IsTrue
+		return None
+	found = Mistype(item, rule, place)
+	found is None then FindInside(item, rule, place) else found
+Resolve(reference Text) Json
+	Sample.Resolve("#/components/schemas/Grip")("type") to Text is "number"
+	mutable part = document
+	for reference.Split("/")
+		if index > 0
+			part = part(value)
+	part
+FindInside(item Json, rule Json, place Text) Text
+	Sample.FindInside(Json("[1, 1.5]"), few, "a") is "a[1] is not integer"
+	found = Outside(item, rule, place)
+	if found is not None
+		return found
+	chosen = Choose(item, rule, place)
+	if chosen is not None
+		return chosen
+	if GetType(item) is
+		object then FindField(item, rule, place)
+		array then FindElement(item, rule, place)
+		else None
+GetType(item Json) Text
+	Schema.GetType(Json("{}")) is "object" and Schema.GetType(Json("[]")) is "array"
+	Schema.GetType(Json("\"a\"")) is "string" and Schema.GetType(Json("true")) is "boolean"
+	Schema.GetType(Json("2")) is "integer" and Schema.GetType(Json("2.5")) is "number"
+	Schema.GetType(Json("null")) is "null"
+	text = item.text.Trim
+	for marks
+		if text.StartsWith(value)
+			return types(index)
+	text is "" then "nothing" else text to Number % 1 is 0 then integer else number
+Mistype(item Json, rule Json, place Text) Text
+	Sample.Mistype(Json("2"), Json("{\"type\":\"number\"}"), "a") is None
+	Sample.Mistype(Json("2.5"), Json("{\"type\":\"integer\"}"), "a") is "a is not integer"
+	expected = rule(typeField).text is "" then "" else rule(typeField) to Text
+	actual = GetType(item)
+	expected is in ("", actual) or expected is number and actual is integer then None else place + " is not " + expected
+Outside(item Json, rule Json, place Text) Text
+	Sample.Outside(Json("\"abc\""), named, "a") is None
+	Sample.Outside(Json("\"abcd\""), named, "a") is "a is above 3"
+	Sample.Outside(Json("\"x\""), named, "a") is "a is not one of [\"abc\",\"abcd\"]"
+	Sample.Outside(Json("[]"), few, "a") is "a is below 1" and Sample.Outside(Json("[1,2,3]"), few, "a") is "a is above 2"
+	choices = rule("enum")
+	if choices.text is not "" and IsChosen(item, choices) is false
+		return place + " is not one of " + choices.text.Trim
+	for lowest
+		if rule(value).text is not "" and Measure(item) < (rule(value) to Number)
+			return place + " is below " + rule(value).text.Trim
+	for highest
+		if rule(value).text is not "" and Measure(item) > (rule(value) to Number)
+			return place + " is above " + rule(value).text.Trim
+	None
+IsChosen(item Json, choices Json) Boolean
+	Schema.IsChosen(Json("\"b\""), Json("[\"a\", \"b\"]")) and Schema.IsChosen(Json("\"c\""), Json("[\"a\"]")) is false
+	for choices.Elements
+		if value.text.Trim is item.text.Trim
+			return true
+	false
+Measure(item Json) Number
+	Schema.Measure(Json("{\"a\":1}")) is 1 and Schema.Measure(Json("[1,2]")) is 2
+	Schema.Measure(Json("\"abc\"")) is 3 and Schema.Measure(Json("-5")) is -5
+	if GetType(item) is
+		object then item.Keys.Length
+		array then item.Elements.Length
+		string then (item to Text).Bytes.Length
+		else item to Number
+Choose(item Json, rule Json, place Text) Text
+	Sample.Choose(Json("{\"a\":1}"), either, "x") is None
+	Sample.Choose(Json("{\"a\":1,\"b\":1}"), either, "x") is "x fits 2 of oneOf"
+	Sample.Choose(Json("{}"), any, "x") is "x fits 0 of anyOf"
+	Sample.Choose(Json("{\"a\":1,\"c\":1}"), any, "x") is "x fits what it must not"
+	Sample.Choose(Json("5"), Json("{\"allOf\":[{\"type\":\"string\"}]}"), "x") is "x fits 0 of allOf"
+	for (oneOf, anyOf, allOf)
+		options = rule(value).Elements.Length
+		fitting = Count(item, rule(value))
+		isWrong = value is oneOf and fitting is not 1 or value is anyOf and fitting is 0
+		if options > 0 and (isWrong or value is allOf and fitting < options)
+			return place + " fits " + fitting + " of " + value
+	IsForbidden(item, rule) then place + " fits what it must not" else None
+IsForbidden(item Json, rule Json) Boolean
+	Sample.IsForbidden(Json("{\"c\":1}"), any) and Sample.IsForbidden(Json("{}"), any) is false
+	rule(forbiddenField).text is not "" and Find(item, rule(forbiddenField)) is None
+Count(item Json, options Json) Number
+	Sample.Count(Json("{\"a\":1}"), either("oneOf")) is 1
+	mutable fitting = 0
+	for options.Elements
+		if Find(item, value) is None
+			fitting = fitting + 1
+	fitting
+FindField(item Json, rule Json, place Text) Text
+	Sample.FindField(Json("{}"), oneNumber, "x") is "x.a is missing"
+	Sample.FindField(Json("{\"a\":1,\"b\":2}"), oneNumber, "x") is "x.b is not described"
+	for rule("required").Elements
+		if value to Text is not in item.Keys
+			return place + "." + (value to Text) + " is missing"
+	FindKey(item, rule, place)
+FindKey(item Json, rule Json, place Text) Text
+	Sample.FindKey(Json("{\"a\":-1}"), oneNumber, "x") is "x.a is below 0"
+	isClosed = rule("additionalProperties").text.Trim is "false"
+	for item.Keys
+		described = rule("properties")(value)
+		if described.text is "" and isClosed
+			return place + "." + value + " is not described"
+		found = described.text is "" then None else Find(item(value), described, place + "." + value)
+		if found is not None
+			return found
+	None
+FindElement(item Json, rule Json, place Text) Text
+	Sample.FindElement(Json("[1, 1.5]"), few, "x") is "x[1] is not integer"
+	Sample.FindElement(Json("[1, 2]"), few, "x") is None
+	for item.Elements
+		found = rule(itemsField).text is "" then None else Find(value, rule(itemsField), place + "[" + index + "]")
+		if found is not None
+			return found
+	None

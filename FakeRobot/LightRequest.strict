@@ -1,0 +1,50 @@
+has json
+constant modeField = "mode"
+constant modes = ("solid", "blink", "white_swap", "rgb_slow", "rgb_fast", "rgbw_slow", "rgbw_fast")
+constant wrongMode = "mode must be solid, blink, white_swap, rgb_slow, rgb_fast, rgbw_slow, or rgbw_fast"
+constant WrongPart = " is required and must be an integer between 0 and 255"
+constant brightest = 255
+constant full = "255"
+constant names = ("r", "g", "b")
+Read Texts
+	LightRequest(Json("{\"r\":1,\"g\":2,\"b\":3,\"mode\":\"blink\"}")).Read is ("1", "2", "3", "blink")
+	LightRequest(Json("{\"r\":1,\"x\":2}")).Read is Error("Unsupported field: x")
+	LightRequest(Json("[1]")).Read is Error("Expected a JSON object")
+	LightRequest(Json("{}")).Read is Error("Supply r, g, b or an animation mode")
+	LightRequest(Json("{\"mode\":\"off\"}")).Read is Error(wrongMode)
+	reader = CommandReader(json)
+	unknown = reader.Unknown(names + modeField)
+	if json.text.Trim.StartsWith("{") is false
+		return Error("Expected a JSON object")
+	if unknown is not ""
+		return Error(CommandReader.Unsupported + unknown)
+	if HasColor is false and reader.Has(modeField) is false
+		return Error("Supply r, g, b or an animation mode")
+	parts = Parts
+	mode = Mode
+	parts is Error then parts else mode is Error then mode else parts + mode
+HasColor Boolean
+	LightRequest(Json("{\"b\":1}")).HasColor and LightRequest(Json("{\"mode\":\"blink\"}")).HasColor is false
+	reader = CommandReader(json)
+	reader.Has("r") or reader.Has("g") or reader.Has("b")
+Parts Texts
+	LightRequest(Json("{\"r\":1,\"g\":2,\"b\":256}")).Parts is Error("b" + WrongPart)
+	LightRequest(Json("{}")).Parts is (full, full, full)
+	if HasColor is false
+		return (full, full, full)
+	mutable parts = List(Text)
+	for names
+		number = json(value).text.Trim to Number
+		if number is Error or number < 0 or number > brightest or number % 1 is not 0
+			return Error(value + WrongPart)
+		parts = parts + (number + "")
+	parts
+Mode Text
+	LightRequest(Json("{}")).Mode is "solid" and LightRequest(Json("{\"mode\":\"blink\"}")).Mode is "blink"
+	if json(modeField).text is ""
+		return "solid"
+	json(modeField) to Text is in modes then json(modeField) to Text else Error(wrongMode)
+Write(shown Texts) JsonWriter
+	LightRequest.Write((full, full, full, "solid")).text is "{\"r\":255,\"g\":255,\"b\":255,\"mode\":\"solid\"}"
+	lit = JsonWriter.Object.With("r", shown(0) to Number).With("g", shown(1) to Number)
+	lit.With("b", shown(2) to Number).With("mode", shown(3))

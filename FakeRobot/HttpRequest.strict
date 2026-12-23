@@ -1,0 +1,34 @@
+has Method Text
+has Path Text
+has Type = ""
+has Body = ""
+constant lineBreak = "\r\n"
+constant separator = "\r\n\r\n"
+constant posted = "POST /move HTTP/1.1\r\ncontent-type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+constant Longest = 65536
+Read(raw Text) HttpRequest
+	HttpRequest.Read(posted) is HttpRequest("POST", "/move", "application/json", "{}")
+	HttpRequest.Read("GET /status?a=1 HTTP/1.1\r\n\r\n") is HttpRequest("GET", "/status")
+	HttpRequest.Read("nonsense") is Error("InvalidRequest")
+	words = raw.Split(lineBreak).First.Split(" ")
+	if words.Length < 3
+		return Error("InvalidRequest")
+	start = raw.IndexOf(separator)
+	content = start < 0 then "" else raw.Substring(start + separator.Length, raw.Length - start - separator.Length)
+	HttpRequest(words(0), words(1).Split("?").First, HttpRequest.Header(raw, "content-type"), content)
+Header(raw Text, name Text) Text
+	HttpRequest.Header(posted, "content-length") is "2" and HttpRequest.Header(posted, "host") is ""
+	for raw.Split(separator).First.Split(lineBreak)
+		if value.Lower.StartsWith(name + ":")
+			return value.Substring(name.Length + 1, value.Length - name.Length - 1).Trim
+	""
+IsComplete(raw Text) Boolean
+	HttpRequest.IsComplete(posted) and HttpRequest.IsComplete(posted.Substring(0, posted.Length - 1)) is false
+	HttpRequest.IsComplete("POST / HTTP/1.1\r\nContent-Length: x\r\n\r\n")
+	HttpRequest.IsComplete("GET / HTTP/1.1\r\n\r\n") and HttpRequest.IsComplete("GET / HTTP/1.1\r\n") is false
+	start = raw.IndexOf(separator)
+	if start < 0
+		return raw.Length > Longest
+	length = HttpRequest.Header(raw, "content-length") to Number
+	content = raw.Substring(start + separator.Length, raw.Length - start - separator.Length)
+	length is Error or content.Bytes.Length >= length

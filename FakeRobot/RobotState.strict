@@ -1,0 +1,156 @@
+has arm = SimulatedArm.Ready
+has parameters = ParameterSet.Active
+has color Texts
+has isReady = true
+has lostUntil = -1
+has reply = HttpReply.Empty
+constant faulted = ("255", "0", "0", "blink")
+constant Start = RobotState(SimulatedArm(SimulatedArm.Ready, limits = Limits(Geometry.ThreeAxis)), color = ("255", "255", "255", "solid"))
+constant pick = "{\"description\":\"Pick\",\"commands\":[{\"type\":\"joints\",\"j1\":20},{\"type\":\"grip\",\"percent\":50}]}"
+constant Moving = Start.Ask("/move", pick)
+constant Broken = Start.Ask("/fake/stall", "").Ask("/move", pick).After(6)
+constant conflicts = ("Motion queue is full", "Resume requires", "use replace to retry")
+constant parametersPath = "/parameters"
+constant swaggerPath = "/swagger"
+constant notFound = "Endpoint not found; see /swagger"
+constant uninitialized = "Robot parameters are not initialized"
+constant swaggerPage = "<!doctype html><a href=\"/swagger.json\">Luke Robot API</a>"
+constant local = "127.0.0.1"
+constant calibratePath = "/calibrate_gripper"
+constant unknownFault = "Unknown fault"
+constant movePath = "/move"
+constant colorPath = "/color"
+constant largestBody = 8192
+Ask(path Text, body Text) RobotState
+	Start.Ask("/nothing", "").reply is HttpReply.Failed(404, "Endpoint not found; see /swagger")
+	Answer(HttpRequest("POST", path, HttpReply.Json, body))
+After(seconds Number) RobotState
+	Moving.After(6).arm.IsResting and Moving.After(0.1).arm.IsResting is false
+	RobotState(value, arm = arm.After(seconds))
+Answer(request HttpRequest) RobotState
+	Start.Answer(HttpRequest("GET", "/move")).reply.status is 404
+	Start.Answer(HttpRequest("POST", "/move")).reply.body.IndexOf("Content-Type must be application/json") > 0
+	Start.Answer(HttpRequest("POST", "/identify_gripper")).reply.status is 200
+	if request.Method is "GET"
+		return RobotState(value, reply = Show(request.Path))
+	if request.Path.StartsWith("/fake/")
+		return Fake(request.Path.Split("/"))
+	if request.Path is "/identify_gripper" or request.Path is calibratePath
+		return RobotState(value, reply = Gripper(request.Path))
+	isKnown = request.Path is in (movePath, colorPath, parametersPath)
+	isKnown then Take(request) else Refuse(HttpReply.Missing, notFound)
+Refuse(status Number, reason Text) RobotState
+	Start.Refuse(400, "No").reply is HttpReply.Failed(400, "No")
+	RobotState(value, reply = HttpReply.Failed(status, reason))
+Show(path Text) HttpReply
+	Start.Show("/").status is 302 and Start.Show("/swagger").type is HttpReply.Html
+	Start.Show("/position").body is PositionReport(Start.arm).Written.text
+	if path is
+		"/status" then HttpReply(HttpReply.Fine, Status.text)
+		"/position" then HttpReply(HttpReply.Fine, PositionReport(arm).Written.text)
+		parametersPath then ShownParameters
+		swaggerPath then HttpReply(HttpReply.Fine, swaggerPage, HttpReply.Html)
+		"/" then HttpReply(HttpReply.Moved, swaggerPath)
+		else HttpReply.Failed(HttpReply.Missing, notFound)
+ShownParameters HttpReply
+	Start.ShownParameters.body is ParameterSet.Active.Written.text
+	Start.Ask("/fake/starting", "").ShownParameters.status is 409
+	missing = HttpReply.Failed(HttpReply.Conflict, uninitialized)
+	isReady then HttpReply(HttpReply.Fine, parameters.Written.text) else missing
+Status JsonWriter
+	Json(Start.Status.text)("status") to Text is "Ready" and Json(Broken.Status.text)("status") to Text is "Failed"
+	Json(Broken.Status.text)("errors").Elements.First to Text is Broken.arm.failure
+	hasFailed = arm.failure is not ""
+	errors = hasFailed then JsonWriter.Array.With(arm.failure) else JsonWriter.Array
+	started = JsonWriter.Object.With("errors", errors).With(
+		"status", hasFailed then "Failed" else isReady then "Ready" else "Initializing")
+	found = started.With("ip", local).With("servo_motors", 6).With("dc_motor", true)
+	found.With("color", LightRequest.Write(hasFailed then faulted else color)).With("vision_ip", local)
+Gripper(path Text) HttpReply
+	Start.Gripper("/identify_gripper").body is "{\"detected\":true,\"gripper\":3,\"gripperHeight\":237.55}"
+	Start.Gripper("/calibrate_gripper").body is "{\"message\":\"Gripper calibration started\"}"
+	if path is calibratePath
+		return HttpReply(HttpReply.Fine, JsonWriter.Object.With("message", "Gripper calibration started").text)
+	found = JsonWriter.Object.With("detected", true).With("gripper", ParameterSet.WristAxes)
+	HttpReply(HttpReply.Fine, found.With("gripperHeight", parameters.Geometry.gripperHeight).text)
+Fake(parts Texts) RobotState
+	Start.Ask("/fake/starting", "").isReady is false
+	Start.Ask("/fake/lost/3", "").lostUntil is 3 and Start.Ask("/fake/lost/x", "").reply.status is 404
+	Moving.Ask("/fake/reset", "").arm.IsResting
+	done = RobotState(value, reply = HttpReply(HttpReply.Fine, "{}"))
+	if parts(2) is
+		"reset" then RobotState(Start, arm = SimulatedArm(Start.arm, now = arm.now), reply = done.reply)
+		"stall" then RobotState(done, arm = SimulatedArm(arm, drive = Drive(arm.drive, blocked = 0)))
+		"starting" then RobotState(done, isReady = false)
+		"lost" then done.Lose(parts.Last)
+		else Refuse(HttpReply.Missing, unknownFault)
+Lose(duration Text) RobotState
+	Start.Lose("3").lostUntil is 3 and Start.Lose("x").reply.status is 404
+	seconds = duration to Number
+	seconds is Error then Refuse(HttpReply.Missing, unknownFault) else RobotState(value, lostUntil = arm.now + seconds)
+Take(request HttpRequest) RobotState
+	Start.Ask("/move", "").reply is HttpReply.Failed(400, "JSON request body is required")
+	Start.Ask("/move", "{\"a\"").reply is HttpReply.Failed(400, "Malformed JSON: InvalidInput")
+	Start.Ask("/color", "x".Repeat(8193)).reply is HttpReply.Failed(400, "JSON body must not exceed 8192 bytes")
+	if request.Type.StartsWith(HttpReply.Json) is false
+		return Refuse(HttpReply.Invalid, "Content-Type must be application/json; see request example in /swagger")
+	if request.Body is ""
+		return Refuse(HttpReply.Invalid, "JSON request body is required")
+	if request.Body.Bytes.Length > largestBody
+		return Refuse(HttpReply.Invalid, "JSON body must not exceed 8192 bytes")
+	if Json(request.Body).IsWhole is false
+		return Refuse(HttpReply.Invalid, "Malformed JSON: InvalidInput")
+	Obey(request.Path, request.Body)
+Obey(path Text, body Text) RobotState
+	Start.Obey("/color", "{\"mode\":\"blink\"}").color.Last is "blink"
+	path is movePath then Move(body) else path is colorPath then Paint(Json(body)) else Configure(Json(body))
+Move(body Text) RobotState
+	Moving.reply is HttpReply(200, "{\"motions\":1,\"description\":\"Pick\"}")
+	Moving.Ask("/move", pick).reply is HttpReply(200, "{\"motions\":2,\"description\":\"Pick\"}")
+	Start.Ask("/move", "{\"mode\":\"resume\"}").reply.status is 409
+	Start.Ask("/move", "{\"commands\":[{\"type\":\"move\",\"x\":900,\"y\":0,\"z\":0}]}").reply.status is 400
+	Broken.Ask("/move", pick).reply.status is 409 and Broken.Ask("/move", "{\"mode\":\"resume\"}").reply.status is 200
+	motion = Motion.Read(body)
+	if motion is Error
+		return Refuse(HttpReply.Invalid, motion.Name)
+	moved = Plan(motion)
+	if moved is Error
+		return Refuse(IsConflict(moved.Name) then HttpReply.Conflict else HttpReply.Invalid, moved.Name)
+	shown = motion.mode is Motion.ResumeText then moved.queue.motions.First else moved.queue.motions.Last
+	accepted = JsonWriter.Object.With("motions", moved.queue.motions.Length).With("description", shown.description)
+	RobotState(value, arm = moved, reply = HttpReply(HttpReply.Fine, accepted.text))
+Plan(motion) SimulatedArm
+	Start.Plan(Motion.Read(pick)).queue.motions.Length is 1
+	Start.Ask("/fake/starting", "").Plan(Motion.Read(pick)) is Error("Robot is initializing")
+	isReady then arm.Submit(motion) else Error("Robot is initializing")
+IsConflict(reason Text) Boolean
+	Start.IsConflict("Motion queue is full (16 motions)") and Start.IsConflict(Planner.Outside) is false
+	for conflicts
+		if reason.IndexOf(value) >= 0
+			return true
+	false
+Paint(json) RobotState
+	Start.Ask("/color", "{\"r\":1,\"g\":2,\"b\":3}").color is ("1", "2", "3", "solid")
+	Start.Ask("/color", "{\"mode\":\"blink\"}").color is ("255", "255", "255", "blink")
+	Start.Ask("/color", "{\"mode\":\"blink\"}").reply is HttpReply(200)
+	Start.Ask("/color", "{\"r\":1}").reply is HttpReply.Failed(400, "g" + LightRequest.WrongPart)
+	Start.Ask("/color", "{\"mode\":\"red\"}").reply.status is 400 and Start.Ask("/color", "{}").reply.status is 400
+	light = LightRequest(json).Read
+	light is Error then Refuse(HttpReply.Invalid, light.Name) else Shine(light)
+Shine(light Texts) RobotState
+	Start.Shine(faulted).color is faulted and Start.Shine(faulted).reply is HttpReply(200)
+	RobotState(value, color = light, reply = HttpReply.Empty)
+Configure(json) RobotState
+	Start.Ask("/parameters", "{\"gripperHeight\":250}").arm.limits.geometry.gripperHeight is 250
+	Moving.Ask("/parameters", "{\"gripperHeight\":250}").reply.status is 409
+	Start.Ask("/parameters", "{\"gripper\":1}").reply.status is 400
+	if isReady is false
+		return Refuse(HttpReply.Conflict, "Robot must finish initializing before changing parameters")
+	if arm.IsResting is false
+		return Refuse(HttpReply.Conflict, "Robot must be idle with no queued motions")
+	changed = parameters.Apply(json)
+	if changed is Error
+		return Refuse(HttpReply.Invalid, changed.Name)
+	drive = Drive(arm.drive, geometry = changed.Geometry)
+	moved = SimulatedArm(arm, limits = Limits(arm.limits, geometry = changed.Geometry), drive = drive)
+	RobotState(value, arm = moved, parameters = changed, reply = HttpReply(HttpReply.Fine, changed.Written.text))

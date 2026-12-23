@@ -1,0 +1,122 @@
+has port Number
+has description Json
+constant grip = "{\"commands\":[{\"type\":\"grip\",\"percent\":50}]}"
+constant slow = "{\"commands\":[{\"type\":\"joints\",\"j1\":90,\"speedPercentage\":5}]}"
+constant resuming = "{\"mode\":\"resume\"}"
+constant contract = Contract(-1, Json(File(FakeRobot.Description).ReadText))
+constant shownPaths = (statusPath, "/position", parametersPath, "/swagger", "/swagger.json")
+constant unknownPaths = ("/nothing", "/move", "/color", "/identify_gripper")
+constant refusedMoves = ("{}","{\"commands\":[]}", "{\"a\"", grip.Replace("50", "101"), grip.Replace("grip", "jump"), grip.Replace("50", "\"5\""), slow.Replace("90", "500"),"{\"commands\":[{\"type\":\"move\",\"x\":900,\"y\":0,\"z\":100}]}")
+constant refusedColors = ("{}", "{\"r\":1}", "{\"r\":256,\"g\":0,\"b\":0}", "{\"mode\":\"off\"}")
+constant refusedValues = ("{}", "{\"gripper\":1}", "{\"gripperHeight\":-1}", "{\"targetTorque\":1.5}")
+constant parametersPath = "/parameters"
+constant missing = 404
+constant patience = 3
+constant movePath = "/move"
+constant statusPath = "/status"
+constant fine = 200
+constant refused = 400
+constant conflict = 409
+constant queueSize = 16
+constant lostSeconds = 1.2
+constant stallSeconds = 4
+constant post = "POST"
+constant get = "GET"
+constant gives = " gives "
+constant pathsField = "paths"
+constant contentField = "content"
+constant resetPath = "/fake/reset"
+constant raising = "{\"gripperHeight\":240}"
+Run(chosen = FakeRobot.Port) slow
+	problems = Contract(chosen, Json(File(FakeRobot.Description).ReadText)).Problems
+	for problems
+		logger.Log(value)
+	if problems.Length > 0
+		return Error("ContractBroken: " + problems.Length)
+	logger.Log("Every answer fits the description")
+Problems Texts slow
+	contract.Problems.Length > 0
+	if Restart is not fine
+		return List(Text) + "no fake robot on port " + port
+	found = Described + Listed + Refuse(movePath, refusedMoves) + Refuse("/color", refusedColors)
+	found + Refuse(parametersPath, refusedValues) + Busy + Full + Failed + Lost
+Ask(method Text, path Text, body = "") HttpResponse slow
+	contract.Ask("GET", statusPath).status is 0
+	response = Http.Fetch(method, "http://127.0.0.1:" + port + path, body, "Content-Type: application/json", patience)
+	response is Error then HttpResponse(0, "", "") else response
+Expect(status Number, method Text, path Text, body = "") Texts slow
+	contract.Expect(0, "GET", statusPath).Length is 0
+	contract.Expect(200, "GET", statusPath) is (List(Text) + "GET /status  gives 0, not 200")
+	response = Ask(method, path, body)
+	hasReason = status < refused or Json(response.body)("error").text is not ""
+	if response.status is status and hasReason
+		return List(Text)
+	List(Text) + (method + " " + path + " " + body + gives + response.status + ", not " + status)
+Described Texts slow
+	contract.Described.Length is 8
+	mutable found = List(Text)
+	for description(pathsField).Keys
+		path = value
+		for description(pathsField)(path).Keys
+			found = found + Describe(path, value)
+	found
+Describe(path Text, method Text) Texts slow
+	contract.Describe(statusPath, "get") is (List(Text) + "get /status gives 0, not in the description")
+	ignore(Restart)
+	operation = description(pathsField)(path)(method)
+	response = Ask(method.Upper, path, operation("requestBody")(contentField)(HttpReply.Json)("example").text)
+	replies = operation("responses")(response.status to Text)
+	place = method + " " + path
+	if replies.text is ""
+		return List(Text) + (place + gives + response.status + ", not in the description")
+	rule = replies(contentField)(HttpReply.Json)("schema")
+	found = rule.text is "" then "" else Schema(description).Find(Json(response.body), rule, place)
+	found is "" then List(Text) else List(Text) + found
+Restart Number slow
+	contract.Restart is 0
+	Ask(post, resetPath).status
+Listed Texts slow
+	contract.Listed.Length is 9
+	ignore(Restart)
+	mutable found = List(Text)
+	for shownPaths
+		found = found + Expect(fine, get, value)
+	for unknownPaths
+		found = found + Expect(missing, get, value)
+	found
+Refuse(path Text, bodies Texts) Texts slow
+	contract.Refuse(movePath, refusedMoves).Length is refusedMoves.Length
+	ignore(Restart)
+	mutable found = List(Text)
+	for bodies
+		found = found + Expect(refused, post, path, value)
+	found
+Busy Texts slow
+	contract.Busy.Length is 4
+	ignore(Restart)
+	started = Expect(fine, post, movePath, slow) + Expect(conflict, post, parametersPath, raising)
+	isMoving = Json(Ask(get, "/position").body)("current_motion")("command")("j1") to Text is "90"
+	shown = isMoving then List(Text) else List(Text) + "/position does not show the running motion"
+	started + shown + Expect(conflict, post, movePath, resuming)
+Full Texts slow
+	contract.Full.Length is queueSize + 2
+	ignore(Restart)
+	mutable found = List(Text)
+	for queueSize
+		found = found + Expect(fine, post, movePath, slow)
+	found = found + Expect(conflict, post, movePath, slow)
+	found + Expect(fine, post, movePath, slow.Replace("{\"commands", "{\"mode\":\"replace\",\"commands"))
+Failed Texts slow
+	ignore(Restart)
+	ignore(Ask(post, "/fake/stall"))
+	started = Expect(fine, post, movePath, slow)
+	Process.Wait(stallSeconds)
+	hasFailed = Json(Ask(get, statusPath).body)("status").text is "\"Failed\""
+	shown = hasFailed then List(Text) else List(Text) + "/status does not show the stalled motion"
+	started + shown + Expect(conflict, post, movePath, slow) + Expect(fine, post, movePath, resuming)
+Lost Texts slow
+	ignore(Restart)
+	started = Expect(fine, post, movePath, slow) + Expect(fine, post, "/fake/lost/1")
+	lost = Expect(0, get, statusPath)
+	Process.Wait(lostSeconds)
+	started + lost + Expect(fine, get, statusPath) + Expect(conflict, post, parametersPath, raising)

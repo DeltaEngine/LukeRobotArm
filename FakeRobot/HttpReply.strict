@@ -1,0 +1,22 @@
+has status Number
+has body = ""
+has type = "application/json"
+constant Html = "text/html"
+constant Json = "application/json"
+constant Fine = 200
+constant Moved = 302
+constant Invalid = 400
+constant Conflict = 409
+constant Missing = 404
+constant Empty = HttpReply(Fine)
+Failed(code Number, reason Text) HttpReply
+	HttpReply.Failed(400, "No").body is "{\"error\":\"No\"}"
+	HttpReply(code, JsonWriter.Object.With("error", reason).text)
+Written Text
+	HttpReply(200, "{}").Written.StartsWith("HTTP/1.1 200 Status\r\nContent-Type: application/json\r\n")
+	HttpReply(200, "{}").Written.IndexOf("Content-Length: 2\r\n") > 0
+	HttpReply(302, "/swagger").Written.IndexOf("Location: /swagger\r\n") > 0
+	isMoved = status is Moved
+	content = isMoved then "" else body
+	head = "HTTP/1.1 " + status + " Status\r\nContent-Type: " + type + "\r\nContent-Length: " + content.Bytes.Length
+	head + (isMoved then "\r\nLocation: " + body else "") + "\r\nConnection: close\r\n\r\n" + content

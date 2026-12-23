@@ -1,0 +1,67 @@
+has state = RobotState.Start
+constant Port = 8147
+constant Description = "FakeRobot/OpenApi.json"
+constant breath = 0.02
+constant patience = 2
+constant describing = "GET /swagger.json HTTP/1.1\r\n\r\n"
+constant asking = "GET /status HTTP/1.1\r\n\r\n"
+Run(port = Port, seconds = 0) slow
+	FakeRobot.Run(0, 0.1) is not Error
+	server = Socket.Local(port)
+	if server is Error
+		return Error("Port " + port + " is in use")
+	logger.Log("Fake robot on http://127.0.0.1:" + Socket.Port(server) + ", nothing here reaches a real one")
+	started = Process.Elapsed
+	mutable robot = value
+	for as long as seconds is 0 or Process.Elapsed - started < seconds
+		waiting = Socket.Waiting(server, breath)
+		robot = robot.At(Process.Elapsed - started)
+		if waiting is 1
+			robot = robot.Serve(Socket.Accept(server))
+	Socket.Close(server)
+At(seconds Number) FakeRobot
+	FakeRobot(RobotState.Start).At(1).state.arm.now.IsNearlyEqual(1)
+	FakeRobot(RobotState.Moving).At(6).state.arm.IsResting
+	FakeRobot(RobotState.Start).At(1).At(3).state.arm.now.IsNearlyEqual(3)
+	FakeRobot(state.After(seconds - state.arm.now))
+Serve(client Number) FakeRobot slow
+	FakeRobot(RobotState.Start).Serve(0).state is RobotState.Start
+	raw = Gather(client)
+	answered = raw is Error then value else Take(raw)
+	if raw is not Error and (IsLost is false or answered.IsLost is false)
+		ignore(Socket.Send(client, answered.Reply(raw).Written.Bytes))
+	Socket.Close(client)
+	answered
+IsLost Boolean
+	FakeRobot(RobotState.Start).IsLost is false
+	FakeRobot(RobotState.Start.Lose("3")).IsLost and FakeRobot(RobotState.Start.Lose("3")).At(4).IsLost is false
+	state.arm.now < state.lostUntil
+Take(raw Text) FakeRobot
+	FakeRobot(RobotState.Start).Take(asking).state.reply.status is 200
+	FakeRobot(RobotState.Start).Take("nonsense").state.reply.status is 400
+	FakeRobot(RobotState.Start.Lose("3")).Take(asking).state.reply.body is ""
+	FakeRobot(RobotState.Start).Take("GET /fake/reset HTTP/1.1\r\n\r\n").state.reply.status is 404
+	FakeRobot(RobotState.Start).Take("POST /move HTTP/1.1\r\n\r\n").state.reply.status is 400
+	FakeRobot(RobotState.Start.Lose("3")).Take("GET /fake/reset HTTP/1.1\r\n\r\n").IsLost
+	FakeRobot(RobotState.Start.Lose("3")).Take("POST /fake/reset HTTP/1.1\r\n\r\n").IsLost is false
+	request = HttpRequest.Read(raw)
+	if request is Error
+		return FakeRobot(state.Refuse(HttpReply.Invalid, request.Name))
+	IsLost and request.Path.StartsWith("/fake/") is false then value else FakeRobot(state.Answer(request))
+Reply(raw Text) HttpReply slow
+	Json(FakeRobot(RobotState.Start).Reply(describing).body)("openapi") to Text is "3.0.3"
+	FakeRobot(RobotState.Start).Take(asking).Reply(asking).status is 200
+	raw.StartsWith("GET /swagger.json") then HttpReply(HttpReply.Fine, File(Description).ReadText) else state.reply
+Gather(client Number) Text slow
+	FakeRobot(RobotState.Start).Gather(0) is Error("InvalidSocket")
+	started = Process.Elapsed
+	mutable bytes = List(Number)
+	for as long as HttpRequest.IsComplete(Text.Utf8(bytes)) is false and Process.Elapsed - started < patience
+		if Socket.Waiting(client, breath) is Error
+			return Error("InvalidSocket")
+		pending = Socket.Pending(client)
+		if pending is Error
+			return pending
+		if pending > 0
+			bytes = bytes + Socket.Receive(client, pending)
+	Text.Utf8(bytes)

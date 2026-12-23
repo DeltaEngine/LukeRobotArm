@@ -20,6 +20,7 @@ constant Lifting = Motion(List(Command) + Command.Trajectory(away, 250), "Lift")
 constant near = Vector3(140, 300, 170)
 constant Nudging = Motion(List(Command) + Command.Trajectory(near, 180), "Nudge")
 constant Lowering = Motion(List(Command) + Command.Trajectory(Vector3(300, 0, 20), 60), "Low")
+constant Full = SimulatedArm(Ready, queue = MotionQueue.Empty.Filled(MotionQueue.Capacity))
 constant bent = Joints(30, 60, 185)
 constant Bending = SimulatedArm(Ready, drive = Drive(Drive.Standing, joints = bent, targets = bent))
 constant blocking = SimulatedArm(Ready, drive = Drive(Drive.Standing, blocked = 0))
@@ -31,17 +32,18 @@ Submit(motion) SimulatedArm
 	Ready.Submit(Reaching).queue.motions.Length is 1
 	Ready.Submit(Reaching).Submit(Reaching).queue.motions.Length is 2
 	Ready.Submit(Lifting) is Error(Planner.Outside)
+	Full.Submit(Motion.Sample) is Error("Motion queue is full (16 motions)")
 	Bending.Submit(Reaching).Submit(Motion(Lifting, mode = "replace")).queue.motions.First.description is "Lift"
 	Ready.Submit(Motion(Reaching, mode = "resume")) is Error("Resume requires a failed motion and no new commands")
 	failing.Submit(Reaching) is Error("Reach failed: move command stalled before reaching target; use replace to retry")
 	if motion.mode is Motion.ResumeText
 		return Resumed(motion)
 	isReplacing = motion.mode is Motion.ReplaceText
-	if isReplacing is false and queue.isFailed
-		return Error(failure + "; use replace to retry")
-	planned = Current.All((isReplacing then List(Command) else queue.Remaining) + motion.commands)
+	planned = Current.Through(isReplacing then List(Command) else queue.Remaining).All(motion.commands)
 	if planned is Error
 		return planned
+	if isReplacing is false and queue.isFailed
+		return Error(failure + "; use replace to retry")
 	cleared = isReplacing then Stopped else value
 	SimulatedArm(cleared, queue = cleared.queue.Push(motion, now), issued = now)
 Resumed(motion) SimulatedArm

@@ -1,0 +1,57 @@
+has values Numbers
+constant Names = ("baseHeight", "leadScrewDistance", "armOneLength", "armTwoLength", "gripperHeight", "cameraHeight", "movableZDistance", "dcSpeedFactor", "limitTorqueThreshold", "targetVelocitySteps", "targetAcceleration", "targetTorque")
+constant lowest = (0, 0.001, 0.001, 0.001, 0, 0, 0.001, 0, 1, 1, 1, 1)
+constant highest = (10000, 10000, 10000, 10000, 10000, 10000, 10000, 1, 1000, 1700, 254, 1000)
+constant firstInteger = 8
+constant WristAxes = 3
+constant arm = Geometry.ThreeAxis
+constant lengths = (arm.baseHeight, arm.leadScrewDistance, arm.armOneLength, arm.ArmTwoLength, arm.gripperHeight, 5.201, arm.MovableZDistance)
+constant motors = (arm.DcSpeedFactor, 300, arm.targetVelocitySteps, arm.targetAcceleration, 1000)
+constant Active = ParameterSet(lengths + motors)
+constant GripperIndex = 4
+Geometry Geometry
+	Active.Geometry is outer.Geometry.ThreeAxis
+	lengthened = outer.Geometry(values(0), values(1), values(2), values(3))
+	outer.Geometry(
+		lengthened,
+		gripperHeight = values(GripperIndex),
+		MovableZDistance = values(6),
+		DcSpeedFactor = values(7),
+		targetVelocitySteps = values(9),
+		targetAcceleration = values(10)
+	)
+Written JsonWriter
+	Json(Active.Written.text).Keys.Length is 17
+	Json(Active.Written.text)("servoOneVelocity") to Number is 3000
+	Json(Active.Written.text)("minStepsToFullSpeed1") to Number is 1800
+	mutable written = JsonWriter.Object
+	for Names
+		written = written.With(value, values(index))
+	now = Geometry
+	velocity = now.ServoOneVelocity
+	fast = written.With("servoOneVelocity", velocity).With("servoOneAcceleration", now.ServoOneAcceleration)
+	first = fast.With("minStepsToFullSpeed1", now.MinStepsToFullSpeed(velocity, now.ServoOneAcceleration))
+	steps = now.MinStepsToFullSpeed(now.targetVelocitySteps, now.targetAcceleration)
+	first.With("minStepsToFullSpeed2", steps).With("gripper", WristAxes)
+Apply(json) ParameterSet
+	Active.Apply(Json("{\"cameraHeight\":7}")).values(5) is 7
+	Active.Apply(Json("{}")) is Error("Supply a non-empty JSON object of writable parameters")
+	Active.Apply(Json("{\"gripper\":1}")) is Error("Unknown, read-only, or out-of-range parameter: gripper")
+	Active.Apply(Json("{\"dcSpeedFactor\":2}")) is Error("Unknown, read-only, or out-of-range parameter: dcSpeedFactor")
+	Active.Apply(Json("{\"targetTorque\":1.5}")) is Error("Unknown, read-only, or out-of-range parameter: targetTorque")
+	if json.Keys.Length is 0
+		return Error("Supply a non-empty JSON object of writable parameters")
+	mutable changed = values
+	for json.Keys
+		place = Names.Index(value)
+		if place < 0 or IsAllowed(place, json(value)) is false
+			return Error("Unknown, read-only, or out-of-range parameter: " + value)
+		changed(place) = json(value) to Number
+	ParameterSet(changed)
+IsAllowed(place Number, json) Boolean
+	Active.IsAllowed(0, Json("5")) and Active.IsAllowed(0, Json("-5")) is false
+	Active.IsAllowed(0, Json("\"5\"")) is false
+	number = json.text.Trim to Number
+	if number is Error or number < lowest(place) or number > highest(place)
+		return false
+	place < firstInteger or number % 1 is 0
