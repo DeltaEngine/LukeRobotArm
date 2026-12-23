@@ -1,0 +1,31 @@
+has token = ""
+has since = 0
+has lastCall = 0
+has count = 0
+has isCaller = false
+constant Lasting = 300
+constant Nobody = Connection
+constant First = Nobody.Begin(10)
+Begin(now Number) Connection
+	First.token is "fake0001" and First.since is 10
+	First.Begin(20) is First
+	First.End.Begin(20).token is "fake0002"
+	token is "" then Connection("fake" + ("000" + (count + 1)), now, now, count + 1) else value
+End Connection
+	First.End.token is "" and First.End.count is 1
+	Connection(count = count)
+Call(given Text, now Number) Connection
+	First.Call("fake0001", 50).isCaller and First.Call("fake0001", 50).lastCall is 50
+	First.Call("fake0002", 50).isCaller is false and First.Call("fake0002", 50).lastCall is 10
+	Nobody.Call("", 50).isCaller is false
+	isKnown = token is not "" and given is token
+	Connection(value, lastCall = isKnown then now else lastCall, isCaller = isKnown)
+At(now Number, isBusy Boolean) Connection
+	First.At(309, false) is First and First.At(310, false).token is ""
+	First.At(310, true).lastCall is 310
+	if token is ""
+		return value
+	isBusy then Connection(value, lastCall = now) else now - lastCall < Lasting then value else End
+Seconds(now Number) Number
+	First.Seconds(15.5) is 5 and Nobody.Seconds(15.5) is 0
+	token is "" then 0 else (now - since).Floor

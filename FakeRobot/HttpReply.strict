@@ -6,6 +6,7 @@ constant Json = "application/json"
 constant Fine = 200
 constant Moved = 302
 constant Invalid = 400
+constant Unknown = 401
 constant Conflict = 409
 constant Missing = 404
 constant Empty = HttpReply(Fine)

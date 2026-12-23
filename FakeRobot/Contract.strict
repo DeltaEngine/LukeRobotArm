@@ -1,5 +1,6 @@
 has port Number
 has description Json
+has token = ""
 constant grip = "{\"commands\":[{\"type\":\"grip\",\"percent\":50}]}"
 constant slow = "{\"commands\":[{\"type\":\"joints\",\"j1\":90,\"speedPercentage\":5}]}"
 constant resuming = "{\"mode\":\"resume\"}"
@@ -30,10 +31,13 @@ constant stopPath = "/stop"
 constant releasePath = "/release"
 constant agreedFile = "Contract/Robot.json"
 constant nextPath = "/fake/next"
-constant states = ("starting", "ready", "moving", "stopped", "waiting after a restart", "column stalled")
-constant ways = ("/fake/next /fake/starting", "/fake/next", "/fake/next /move", "/fake/next /stop", "/fake/waiting", "/fake/stalled")
+constant states = ("starting", "ready", "moving", "nobody is connected", "stopped", "waiting after a restart", "column stalled")
+constant ways = ("/fake/next /fake/starting", "/fake/next", "/fake/next /move", "/fake/next", "/fake/next /stop", "/fake/waiting", "/fake/stalled")
 constant far = "{\"commands\":[{\"type\":\"joints\",\"j1\":90,\"j2\":90,\"p\":300}]}"
 constant raising = "{\"gripperHeight\":240}"
+constant connectPath = "/connect"
+constant tokenField = "token"
+constant typed = "Content-Type: application/json"
 Run(chosen = FakeRobot.Port) slow
 	problems = Contract(chosen, Json(File(FakeRobot.Description).ReadText)).Problems
 	for problems
@@ -49,8 +53,12 @@ Problems Texts slow
 	found + Refuse(parametersPath, refusedValues) + Busy + Full + Failed + Lost + Halted + Agreed
 Ask(method Text, path Text, body = "") HttpResponse slow
 	contract.Ask("GET", statusPath).status is 0
-	response = Http.Fetch(method, "http://127.0.0.1:" + port + path, body, "Content-Type: application/json", patience)
+	header = token is "" then typed else typed + "\r\nAuthorization: Bearer " + token
+	response = Http.Fetch(method, "http://127.0.0.1:" + port + path, body, header, patience)
 	response is Error then HttpResponse(0, "", "") else response
+Join(isStranger = false) Contract slow
+	contract.Join.token is "" and contract.Join(true) is contract
+	isStranger then value else Contract(value, token = Json(Ask(post, connectPath).body)(tokenField) to Text)
 Expect(status Number, method Text, path Text, body = "") Texts slow
 	contract.Expect(0, "GET", statusPath).Length is 0
 	contract.Expect(200, "GET", statusPath) is (List(Text) + "GET /status  gives 0, not 200")
@@ -128,15 +136,17 @@ Lost Texts slow
 	Process.Wait(lostSeconds)
 	started + lost + Expect(fine, get, statusPath) + Expect(conflict, post, parametersPath, raising)
 Halted Texts slow
-	contract.Halted.Length is 9
+	contract.Halted.Length is 10
 	ignore(Restart)
-	before = Expect(missing, post, stopPath) + Expect(fine, post, nextPath) + Expect(fine, post, movePath, slow)
-	during = before + Expect(fine, post, stopPath) + Expect(conflict, post, movePath, slow)
+	before = Expect(missing, post, stopPath) + Expect(missing, post, connectPath) + Expect(fine, post, nextPath)
+	joined = Join
+	during = joined.Expect(fine, post, movePath, slow) + Expect(fine, post, stopPath)
 	isShown = Json(Ask(get, statusPath).body)("stopped").text is "true"
 	hasLimits = Json(Ask(get, parametersPath).body)("jointLimits").Keys.Length is 5
 	shown = isShown and hasLimits then List(Text) else List(Text) + "the stop or the joint limits are not shown"
-	after = Expect(fine, post, releasePath) + Expect(fine, post, movePath, slow)
-	during + shown + after + Expect(fine, post, resetPath)
+	refusals = shown + joined.Expect(conflict, post, movePath, slow)
+	after = joined.Expect(fine, post, releasePath) + joined.Expect(fine, post, movePath, slow)
+	before + during + refusals + after + Expect(fine, post, resetPath)
 Agreed Texts slow
 	contract.Agreed.Length > states.Length
 	agreed = Json(File(agreedFile).ReadText)
@@ -151,13 +161,17 @@ Agreed Texts slow
 		if place < 0
 			found = found + ("no way to the state " + given)
 		else
-			found = found + Reach(ways(place)) + Keep(value("exchanges"), varied, given)
+			steps = ways(place).Split(" ")
+			found = found + Expect(fine, post, steps.First)
+			asking = Join(value(tokenField).text is "false")
+			found = found + asking.Reach(steps) + asking.Keep(value("exchanges"), varied, given)
 	found
-Reach(way Text) Texts slow
-	contract.Reach("/fake/next /move").Length is 2
+Reach(steps Texts) Texts slow
+	contract.Reach(("/fake/next", "/move")).Length is 1
 	mutable found = List(Text)
-	for way.Split(" ")
-		found = found + Expect(fine, post, value, value is movePath then far else "")
+	for steps
+		if index > 0
+			found = found + Expect(fine, post, value, value is movePath then far else "")
 	found
 Keep(exchanges Json, varied Texts, given Text) Texts slow
 	contract.Keep(Json("[{\"method\":\"GET\",\"path\":\"/status\",\"status\":200}]"), List(Text), "ready").Length is 1

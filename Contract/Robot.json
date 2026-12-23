@@ -1,6 +1,6 @@
 {
-  "api": "4.1.0",
-  "varies": ["error", "message", "errors", "ip", "vision_ip", "build"],
+  "api": "5.0.0",
+  "varies": ["error", "message", "errors", "ip", "vision_ip", "build", "token"],
   "states": [
     {
       "given": "starting",
@@ -16,7 +16,7 @@
             "host": "Luke-A1B2C3.local",
             "ip": "192.168.1.42",
             "ready": false,
-            "api": "4.1.0",
+            "api": "5.0.0",
             "build": "0123abcd"
           }
         },
@@ -32,6 +32,9 @@
             "dc_motor": true,
             "stopped": false,
             "release_needed": false,
+            "connected": true,
+            "connected_seconds": 1,
+            "yours": true,
             "color": {"r": 255, "g": 128, "b": 0, "mode": "blink"},
             "vision_ip": "192.0.2.3"
           }
@@ -60,7 +63,7 @@
             "host": "Luke-A1B2C3.local",
             "ip": "192.168.1.42",
             "ready": true,
-            "api": "4.1.0",
+            "api": "5.0.0",
             "build": "0123abcd"
           }
         },
@@ -76,6 +79,9 @@
             "dc_motor": true,
             "stopped": false,
             "release_needed": false,
+            "connected": true,
+            "connected_seconds": 1,
+            "yours": true,
             "color": {"r": 255, "g": 255, "b": 255, "mode": "solid"},
             "vision_ip": "192.0.2.3"
           }
@@ -246,6 +252,56 @@
           "status": 409,
           "answer": {"error": "Robot must be idle with no queued motions"}
         },
+        {"method": "POST", "path": "/stop", "status": 200, "answer": {"message": "Stopped; POST /release allows moving again"}},
+        {"method": "POST", "path": "/disconnect", "status": 200, "answer": {"message": "Disconnected"}}
+      ]
+    },
+    {
+      "given": "nobody is connected",
+      "token": false,
+      "exchanges": [
+        {
+          "method": "GET",
+          "path": "/status",
+          "status": 200,
+          "answer": {
+            "errors": [],
+            "status": "Ready",
+            "ip": "192.0.2.2",
+            "servo_motors": 6,
+            "dc_motor": true,
+            "stopped": false,
+            "release_needed": false,
+            "connected": false,
+            "connected_seconds": 0,
+            "yours": false,
+            "color": {"r": 255, "g": 255, "b": 255, "mode": "solid"},
+            "vision_ip": "192.0.2.3"
+          }
+        },
+        {"method": "POST", "path": "/move", "body": {"commands": [{"type": "joints", "j1": 20}]}, "status": 401, "answer": {"error": "Connect first: POST /connect gives a token"}},
+        {"method": "POST", "path": "/disconnect", "status": 401, "answer": {"error": "This client is not connected"}},
+        {"method": "POST", "path": "/connect", "status": 200, "answer": {"token": "0123456789abcdef0123456789abcdef", "expires_after_seconds": 300}},
+        {
+          "method": "GET",
+          "path": "/status",
+          "status": 200,
+          "answer": {
+            "errors": [],
+            "status": "Ready",
+            "ip": "192.0.2.2",
+            "servo_motors": 6,
+            "dc_motor": true,
+            "stopped": false,
+            "release_needed": false,
+            "connected": true,
+            "connected_seconds": 1,
+            "yours": false,
+            "color": {"r": 255, "g": 255, "b": 255, "mode": "solid"},
+            "vision_ip": "192.0.2.3"
+          }
+        },
+        {"method": "POST", "path": "/connect", "status": 409, "answer": {"error": "In use for 1 minute", "in_use_seconds": 60}},
         {"method": "POST", "path": "/stop", "status": 200, "answer": {"message": "Stopped; POST /release allows moving again"}}
       ]
     },
@@ -264,6 +320,9 @@
             "dc_motor": true,
             "stopped": true,
             "release_needed": true,
+            "connected": true,
+            "connected_seconds": 1,
+            "yours": true,
             "color": {"r": 255, "g": 0, "b": 0, "mode": "solid"},
             "vision_ip": "192.0.2.3"
           }
@@ -288,6 +347,9 @@
             "dc_motor": true,
             "stopped": false,
             "release_needed": false,
+            "connected": true,
+            "connected_seconds": 1,
+            "yours": true,
             "color": {"r": 255, "g": 255, "b": 255, "mode": "solid"},
             "vision_ip": "192.0.2.3"
           }
@@ -308,7 +370,7 @@
             "host": "Luke-A1B2C3.local",
             "ip": "192.168.1.42",
             "ready": false,
-            "api": "4.1.0",
+            "api": "5.0.0",
             "build": "0123abcd"
           }
         },
@@ -324,6 +386,9 @@
             "dc_motor": true,
             "stopped": true,
             "release_needed": true,
+            "connected": true,
+            "connected_seconds": 1,
+            "yours": true,
             "color": {"r": 255, "g": 0, "b": 0, "mode": "solid"},
             "vision_ip": "192.0.2.3"
           }
@@ -353,6 +418,9 @@
             "dc_motor": true,
             "stopped": false,
             "release_needed": true,
+            "connected": true,
+            "connected_seconds": 1,
+            "yours": true,
             "color": {"r": 255, "g": 0, "b": 0, "mode": "blink"},
             "vision_ip": "192.0.2.3"
           }

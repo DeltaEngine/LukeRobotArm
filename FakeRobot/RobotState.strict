@@ -7,6 +7,7 @@ has reply = HttpReply.Empty
 has isNext = false
 has isStopped = false
 has warning = ""
+has connection = Connection
 constant faulted = ("255", "0", "0", "blink")
 constant halted = ("255", "0", "0", "solid")
 constant starting = ("255", "128", "0", "blink")
@@ -15,13 +16,16 @@ constant pick = "{\"description\":\"Pick\",\"commands\":[{\"type\":\"joints\",\"
 constant Moving = Start.Ask("/move", pick)
 constant Broken = Start.Ask("/fake/stall", "").Ask("/move", pick).After(6)
 constant conflicts = ("Motion queue is full", "Resume requires", "use replace to retry", "POST /release")
-constant Next = Start.Ask("/fake/next", "")
+constant Free = Start.Ask("/fake/next", "")
+constant Next = Free.Ask(connectPath, "")
+constant Forgotten = RobotState(Next, connection = Connection(Next.connection, since = -125, lastCall = -299))
 constant Halting = Next.Ask("/move", pick).After(0.5).Ask("/stop", "")
 constant stopPath = "/stop"
 constant releasePath = "/release"
 constant unclear = "Base angle unknown after a restart. Clear the area, then /release: the base turns slowly to its end stop"
 constant stalled = "Column stalled. Remove the obstacle, empty the gripper, then /release: the column is homed again"
-constant Stalled = Start.Ask("/fake/stalled", "")
+constant Stalled = Start.Ask("/fake/stalled", "").Ask(connectPath, "")
+constant Waiting = Start.Ask("/fake/waiting", "").Ask(connectPath, "")
 constant raising = "{\"commands\":[{\"type\":\"joints\",\"p\":200}]}"
 constant columnIndex = 2
 constant identityPath = "/.well-known/luke"
@@ -37,34 +41,80 @@ constant unknownFault = "Unknown fault"
 constant movePath = "/move"
 constant colorPath = "/color"
 constant largestBody = 8192
+constant connectPath = "/connect"
+constant disconnectPath = "/disconnect"
+constant version = "5.0.0"
+constant posting = "POST"
+constant reading = "GET"
+constant faking = "/fake/"
+constant minute = 60
+constant unconnected = "Connect first: POST /connect gives a token for the header Authorization: Bearer ..."
+constant freeing = ". It becomes free when the other client disconnects or has not called for 5 minutes"
 Ask(path Text, body Text) RobotState
 	Start.Ask("/nothing", "").reply is HttpReply.Failed(404, "Endpoint not found; see /swagger")
-	Answer(HttpRequest("POST", path, HttpReply.Json, body))
+	Answer(HttpRequest(posting, path, HttpReply.Json, body, connection.token))
 After(seconds Number) RobotState
 	Moving.After(6).arm.IsResting and Moving.After(0.1).arm.IsResting is false
-	RobotState(value, arm = arm.After(seconds))
+	Forgotten.After(0.5).connection.token is Next.connection.token and Forgotten.After(1.5).connection.token is ""
+	RobotState(Moving, connection = Forgotten.connection).After(1.5).connection.token is Next.connection.token
+	moved = arm.After(seconds)
+	RobotState(value, arm = moved, connection = connection.At(moved.now, moved.IsResting is false))
 Answer(request HttpRequest) RobotState
-	Start.Answer(HttpRequest("GET", "/move")).reply.status is 404
-	Start.Answer(HttpRequest("POST", "/move")).reply.body.IndexOf("Content-Type must be application/json") > 0
-	Start.Answer(HttpRequest("POST", "/identify_gripper")).reply.status is 200
-	if request.Method is "GET"
+	Free.Answer(HttpRequest(posting, movePath, HttpReply.Json, pick)).reply.status is 401
+	Free.Answer(HttpRequest(posting, stopPath)).isStopped
+	Next.Answer(HttpRequest(posting, movePath, HttpReply.Json, pick, "wrong")).reply.status is 401
+	if isNext is false or request.Path.StartsWith(faking)
+		return Do(request)
+	if request.Method is posting and request.Path is connectPath
+		return Connect(request.Token)
+	called = RobotState(value, connection = connection.Call(request.Token, arm.now))
+	if request.Method is reading or request.Path is stopPath or called.connection.isCaller
+		return called.Do(request)
+	called.Refuse(HttpReply.Unknown, unconnected)
+Connect(given Text) RobotState
+	Json(Next.reply.body)("token") to Text is Next.connection.token
+	Next.Connect(Next.connection.token).reply.status is 200
+	Forgotten.Connect("").reply.status is 409
+	Json(Forgotten.Connect("").reply.body)("error").text.StartsWith("\"In use for 2 minutes")
+	if connection.token is not "" and given is not connection.token
+		return RobotState(value, reply = InUse)
+	begun = connection.Begin(arm.now)
+	shown = JsonWriter.Object.With("token", begun.token).With("expires_after_seconds", Connection.Lasting)
+	RobotState(value, connection = begun, reply = HttpReply(HttpReply.Fine, shown.text))
+InUse HttpReply
+	Next.InUse.body.IndexOf("less than a minute") > 0 and Forgotten.InUse.body.IndexOf("for 2 minutes.") > 0
+	seconds = connection.Seconds(arm.now)
+	minutes = (seconds / minute).Floor
+	shown = minutes is 0 then "less than a minute" else minutes + (minutes is 1 then " minute" else " minutes")
+	HttpReply(HttpReply.Conflict, JsonWriter.Object.With("error", "In use for " + shown + freeing).With(
+		"in_use_seconds", seconds).text)
+Disconnect RobotState
+	Next.Ask("/move", pick).After(0.5).Ask(disconnectPath, "").After(3).arm.IsResting
+	Next.Ask(disconnectPath, "").connection.token is "" and Next.Ask(disconnectPath, "").isStopped is false
+	Halting.Ask(disconnectPath, "").isStopped
+	RobotState(value, arm = arm.Stopped, connection = connection.End, reply = Say("Disconnected"))
+Do(request HttpRequest) RobotState
+	Start.Answer(HttpRequest(reading, "/move")).reply.status is 404
+	Start.Answer(HttpRequest(posting, "/move")).reply.body.IndexOf("Content-Type must be application/json") > 0
+	Start.Answer(HttpRequest(posting, "/identify_gripper")).reply.status is 200
+	if request.Method is reading
 		return RobotState(value, reply = Show(request.Path))
-	if request.Path.StartsWith("/fake/")
+	if request.Path.StartsWith(faking)
 		return Fake(request.Path.Split("/"))
 	if request.Path is "/identify_gripper" or request.Path is calibratePath
 		return RobotState(value, reply = Gripper(request.Path))
-	if isNext and request.Path is in (stopPath, releasePath)
-		return request.Path is stopPath then Halt else Free
+	if isNext and request.Path is in (stopPath, releasePath, disconnectPath)
+		return request.Path is stopPath then Halt else request.Path is releasePath then Release else Disconnect
 	isKnown = request.Path is in (movePath, colorPath, parametersPath)
 	isKnown then Take(request) else Refuse(HttpReply.Missing, notFound)
 Halt RobotState
 	Halting.isStopped and Halting.After(3).arm.IsResting and Halting.reply.status is 200
 	Start.Ask("/stop", "").reply.status is 404
 	RobotState(value, arm = arm.Stopped, isStopped = true, reply = Say("Stopped; POST /release allows moving again"))
-Free RobotState
+Release RobotState
 	Halting.Ask("/move", pick).reply is HttpReply.Failed(409, "Stopped; POST /release before moving")
 	Halting.Ask("/release", "").Ask("/move", pick).reply.status is 200
-	Start.Ask("/fake/waiting", "").Ask("/release", "").isReady
+	Waiting.Ask("/release", "").isReady
 	RobotState(value, isStopped = false, isReady = isReady or warning is not "", warning = "", reply = Say("Released"))
 Say(message Text) HttpReply
 	Start.Say("Hi").body is "{\"message\":\"Hi\"}"
@@ -85,12 +135,12 @@ Show(path Text) HttpReply
 		else HttpReply.Failed(HttpReply.Missing, notFound)
 Identity HttpReply
 	Start.Identity.status is 404
-	Json(Next.Identity.body)("ready").text is "true" and Json(Next.Identity.body)("api") to Text is "4.1.0"
+	Json(Next.Identity.body)("ready").text is "true" and Json(Next.Identity.body)("api") to Text is version
 	if isNext is false
 		return HttpReply.Failed(HttpReply.Missing, notFound)
 	known = JsonWriter.Object.With("type", "luke-robot").With("version", 1).With("id", "Luke-A1B2C3")
 	placed = known.With("host", "Luke-A1B2C3.local").With("ip", local).With("ready", isReady)
-	HttpReply(HttpReply.Fine, placed.With("api", "4.1.0").With("build", "fake").text)
+	HttpReply(HttpReply.Fine, placed.With("api", version).With("build", "fake").text)
 ShownParameters HttpReply
 	Start.ShownParameters.body is ParameterSet.Active.Written.text
 	Start.Ask("/fake/starting", "").ShownParameters.status is 409
@@ -111,7 +161,7 @@ Status JsonWriter
 	Json(Broken.Status.text)("errors").Elements.First to Text is Broken.arm.failure
 	Json(Halting.Status.text)("stopped").text is "true" and Json(Start.Status.text)("stopped").text is ""
 	Json(Stalled.Status.text)("release_needed").text is "true" and Json(Stalled.Status.text)("stopped").text is "false"
-	Json(Start.Ask("/fake/waiting", "").Status.text)("errors").Elements.First to Text is unclear
+	Json(Waiting.Status.text)("errors").Elements.First to Text is unclear
 	reason = arm.failure + warning
 	hasFailed = reason is not ""
 	errors = hasFailed then JsonWriter.Array.With(reason) else JsonWriter.Array
@@ -120,7 +170,11 @@ Status JsonWriter
 	found = started.With("ip", local).With("servo_motors", 6).With("dc_motor", true)
 	light = isStopped then halted else hasFailed then faulted else isReady then color else starting
 	shown = found.With("color", LightRequest.Write(light)).With("vision_ip", local)
-	isNext then shown.With("stopped", isStopped).With("release_needed", isStopped or warning is not "") else shown
+	if isNext is false
+		return shown
+	halts = shown.With("stopped", isStopped).With("release_needed", isStopped or warning is not "")
+	used = halts.With("connected", connection.token is not "").With("connected_seconds", connection.Seconds(arm.now))
+	used.With("yours", connection.isCaller)
 Gripper(path Text) HttpReply
 	Start.Gripper("/identify_gripper").body is "{\"detected\":true,\"gripper\":3,\"gripperHeight\":237.55}"
 	Start.Gripper("/calibrate_gripper").body is "{\"message\":\"Gripper calibration started\"}"

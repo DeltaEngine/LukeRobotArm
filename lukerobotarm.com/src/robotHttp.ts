@@ -1,4 +1,4 @@
-/** Turns the commands of the pages into the robot's HTTP API 4.0.0. Only used with `vite --mode fake`. */
+/** Turns the commands of the pages into the robot's HTTP API 4.0.0 to 5.0.0. Only used with `vite --mode fake`. */
 
 type Position = {
   cartesian_mm: { x: number; y: number; z: number };
@@ -19,6 +19,7 @@ const POLL_MS = 1000;
 const TIMEOUT_MS = 3000;
 const STOP_MS = 15000;
 const RETRY_MS = 100;
+const TOKEN_KEY = 'luke-robot-token';
 // The firmware r161 and its own API description name the wrist motors differently.
 const JOINTS: Record<string, string> = {
   Base: 'j1', Arm: 'j2',
@@ -29,20 +30,38 @@ const DIRECTIONS: Record<string, [number, number, number]> = {
   forward: [1, 0, 0], back: [-1, 0, 0], left: [0, 1, 0], right: [0, -1, 0], up: [0, 0, 1], down: [0, 0, -1],
 };
 
-class Refused extends Error {}
+class Refused extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function ask(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<any> {
+/** Given to one client at a time by POST /connect. Kept for a reload of this tab, never written to the log. */
+let token = globalThis.sessionStorage?.getItem(TOKEN_KEY) ?? '';
+function keepToken(next: string) {
+  token = next;
+  globalThis.sessionStorage?.setItem(TOKEN_KEY, next);
+}
+
+function leave() {
+  if (token) ask('/disconnect', undefined, 'POST').catch(() => {});
+  keepToken('');
+}
+
+async function ask(path: string, body?: unknown, method = body ? 'POST' : 'GET', isMine = true): Promise<any> {
   const response = await fetch(BASE + path, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token && isMine ? { Authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const text = await response.text();
   if (response.status >= 500) throw new Error(`No answer (${response.status})`);
-  if (!response.ok) throw new Refused(text.startsWith('{') ? JSON.parse(text).error : `Refused (${response.status})`);
+  if (!response.ok) throw new Refused(text.startsWith('{') ? JSON.parse(text).error : `Refused (${response.status})`, response.status);
   return text ? JSON.parse(text) : {};
 }
 
@@ -125,6 +144,7 @@ export function openHttp({ up, down, log, arm }: Events) {
   let hasLimits = false;
   let limits: Arm['limits'] = null;
   let refusal = '';
+  let needsToken = true;
   let work: Promise<void> = Promise.resolve();
 
   function report(isAnswering: boolean) {
@@ -133,8 +153,41 @@ export function openHttp({ up, down, log, arm }: Events) {
     (isUp ? up : down)();
   }
 
+  /** Older robots have no /connect. They need no token. */
+  async function connect() {
+    if (token || !needsToken) return;
+    try {
+      keepToken((await ask('/connect', undefined, 'POST')).token);
+      if (!isOpen) leave();
+    } catch (error) {
+      if (!(error instanceof Refused) || error.status !== 404) throw error;
+      needsToken = false;
+    }
+  }
+
+  /** Undefined when a stop came in between. A robot that has started again or was free for a while wants a new token. */
+  async function change(path: string, body: unknown, issued: number) {
+    for (let isRetry = false; ; isRetry = true) {
+      await connect();
+      if (!isOpen || issued !== issuedStops) return;
+      try {
+        isSending = true;
+        return await ask(path, body, 'POST');
+      } catch (error) {
+        if (isRetry || !(error instanceof Refused) || error.status !== 401) throw error;
+        keepToken('');
+      } finally {
+        isSending = false;
+      }
+    }
+  }
+
   async function look() {
-    const status = await ask('/status');
+    // Every call with the token keeps the connection. A page nobody looks at lets the robot become free.
+    const isSeen = !globalThis.document?.hidden;
+    const given = isSeen && token;
+    const status = await ask('/status', undefined, 'GET', isSeen);
+    if (given && given === token && status.yours === false) keepToken('');
     hasStop = status.stopped !== undefined;
     if (status.status !== 'Ready') hasLimits = false;
     else if (!hasLimits) {
@@ -142,14 +195,15 @@ export function openHttp({ up, down, log, arm }: Events) {
       hasLimits = true;
     }
     const needsRelease = Boolean(status.release_needed ?? status.stopped);
-    const lines = [...(status.errors ?? []), refusal].filter(Boolean);
+    const inUse = status.connected && !status.yours && !token ? 'Somebody else controls the robot. You can watch and stop it.' : '';
+    const lines = [...(status.errors ?? []), refusal || inUse].filter(Boolean);
     if (needsRelease && !lines.length) lines.push('Stopped. Look at the robot, then press Release.');
     if (isOpen) arm({ needsRelease, text: lines.join('\n'), limits });
   }
 
   async function poll() {
     try {
-      last = await ask('/position');
+      last = await ask('/position', undefined, 'GET', false);
       await look();
       report(true);
     } catch {
@@ -165,15 +219,13 @@ export function openHttp({ up, down, log, arm }: Events) {
       if (issued !== issuedStops) return;
       const isRelease = payload.command === 'release';
       const motion = isRelease ? undefined : await toMotion(payload);
-      if (!isOpen || issued !== issuedStops) return;
-      isSending = true;
-      log(`📥 ${JSON.stringify(await ask(isRelease ? '/release' : '/move', motion, 'POST'))}`);
+      const answer = await change(isRelease ? '/release' : '/move', motion, issued);
+      if (!answer) return;
+      log(`📥 ${JSON.stringify(answer)}`);
       refusal = '';
     } catch (error) {
       refusal = error instanceof Refused ? error.message : '';
       log(`⚠️ ${(error as Error).message}`);
-    } finally {
-      isSending = false;
     }
     look().catch(() => {});
   }
@@ -217,9 +269,11 @@ export function openHttp({ up, down, log, arm }: Events) {
         work = work.then(() => run(payload, issued));
       }
     },
+    /** The robot halts a running movement and is free for the next one. */
     close() {
       isOpen = false;
       clearTimeout(timer);
+      leave();
     },
   };
 }

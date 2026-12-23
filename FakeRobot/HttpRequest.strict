@@ -2,20 +2,25 @@ has Method Text
 has Path Text
 has Type = ""
 has Body = ""
+has Token = ""
 constant lineBreak = "\r\n"
 constant separator = "\r\n\r\n"
 constant posted = "POST /move HTTP/1.1\r\ncontent-type: application/json\r\nContent-Length: 2\r\n\r\n{}"
 constant Longest = 65536
+constant bearer = "Bearer "
 Read(raw Text) HttpRequest
 	HttpRequest.Read(posted) is HttpRequest("POST", "/move", "application/json", "{}")
 	HttpRequest.Read("GET /status?a=1 HTTP/1.1\r\n\r\n") is HttpRequest("GET", "/status")
 	HttpRequest.Read("nonsense") is Error("InvalidRequest")
+	HttpRequest.Read("GET / HTTP/1.1\r\nAuthorization: Bearer ab\r\n\r\n").Token is "ab"
 	words = raw.Split(lineBreak).First.Split(" ")
 	if words.Length < 3
 		return Error("InvalidRequest")
 	start = raw.IndexOf(separator)
 	content = start < 0 then "" else raw.Substring(start + separator.Length, raw.Length - start - separator.Length)
-	HttpRequest(words(0), words(1).Split("?").First, HttpRequest.Header(raw, "content-type"), content)
+	path = words(1).Split("?").First
+	token = HttpRequest.Header(raw, "authorization").Replace(bearer, "")
+	HttpRequest(words(0), path, HttpRequest.Header(raw, "content-type"), content, token)
 Header(raw Text, name Text) Text
 	HttpRequest.Header(posted, "content-length") is "2" and HttpRequest.Header(posted, "host") is ""
 	for raw.Split(separator).First.Split(lineBreak)

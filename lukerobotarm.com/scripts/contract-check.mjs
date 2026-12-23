@@ -14,13 +14,16 @@ const answerOf = (given, path, isFine = true) => state(given).find((one) => one.
 /** The page in one state of the robot. What this state does not name is answered like a robot that is ready. */
 async function page(given, use) {
   const asked = [], strange = [], shown = {};
-  globalThis.fetch = async (url, { method, body }) => {
+  let token = '';
+  globalThis.fetch = async (url, { method, body, headers }) => {
     const path = url.replace('/robot', '');
+    if (method === 'POST' && path !== '/connect' && path !== '/stop') assert.equal(headers.Authorization, `Bearer ${token}`);
     const sent = body && JSON.parse(body);
     const fits = (one) => one.method === method && one.path === path && (method === 'GET' || same(one.body, sent));
     const refusal = method === 'POST' && state(given).find((one) => one.path === path && one.status >= 400 && given !== 'ready');
     const found = refusal || state(given).find(fits) || state('ready').find(fits) || all.find(fits);
-    if (method === 'POST') asked.push(sent ?? path);
+    if (path === '/connect') token = found.answer.token;
+    else if (method === 'POST' && path !== '/disconnect') asked.push(sent ?? path);
     if (!found) strange.push(`${method} ${path} ${body ?? ''}`);
     return new Response(JSON.stringify(found?.answer ?? { error: 'Not in the contract' }), { status: found?.status ?? 404 });
   };
@@ -56,6 +59,13 @@ const checks = {
   }),
   'while it starts there is nothing to release': () => page('starting', async ({ shown }) =>
     assert.deepEqual(shown.arm, { needsRelease: false, text: '', limits: null })),
+  'somebody else is connected: it is shown, and no command goes out': () => page('nobody is connected', async ({ shown, asked, send }) => {
+    await send({ command: 'gripper', open: true });
+    const { error } = answerOf('nobody is connected', '/connect', false);
+    assert.deepEqual([shown.arm.text, asked], [error, []]);
+    await send({ command: 'stop' });
+    assert.deepEqual(asked, ['/stop']);
+  }),
   'stopped: release is offered, a refusal is shown': () => page('stopped', async ({ shown, send }) => {
     assert.ok(shown.arm.needsRelease && shown.arm.text);
     await send({ command: 'home' });

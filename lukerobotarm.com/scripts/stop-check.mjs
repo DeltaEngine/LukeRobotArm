@@ -5,23 +5,30 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isStop = (motion) => motion.description === 'Stop';
 const { openHttp } = await import(new URL(process.argv[2] ?? '../src/robotHttp.ts', import.meta.url));
 
-/** `delays` in ms per path, `lost` drops requests, `refuse` answers 400, `next` knows /stop. Commands take effect when they arrive. */
+/** `delays` in ms per path, `lost` drops requests, `refuse` answers 400, `next` knows /stop and /connect. Commands take effect when they arrive. */
 async function robot({ delays = {}, arrives = 0, refuse = () => false, next = false }, use) {
   const taken = [];
-  const state = { lost: false, delays, stopped: false, errors: [], paths: [] };
-  globalThis.fetch = async (url, { body, signal, method }) => {
+  const state = { lost: false, delays, stopped: false, errors: [], paths: [], token: '', given: 0, isTaken: false, tokens: [] };
+  globalThis.fetch = async (url, { body, signal, method, headers }) => {
     const path = url.replace('/robot', '');
     const motion = body ? JSON.parse(body) : null;
     const answer = (status, value) => new Response(JSON.stringify(value), { status });
     if (state.lost) throw new TypeError('lost');
     if (method === 'POST') state.paths.push(path);
-    if (path === '/stop' || path === '/release') {
+    const isMine = state.token !== '' && headers.Authorization === `Bearer ${state.token}`;
+    state.tokens.push(`${path} ${isMine}`);
+    if (next && method === 'POST' && path !== '/connect' && path !== '/stop' && !isMine) return answer(401, { error: 'Connect first' });
+    if (['/stop', '/release', '/connect', '/disconnect'].includes(path)) {
       if (!next) return answer(404, { error: 'Endpoint not found; see /swagger' });
+      if (path === '/connect' && state.isTaken) return answer(409, { error: 'In use for 1 minute' });
+      if (path === '/connect') await wait(state.delays[path] ?? 0);
+      if (path === '/connect') return answer(200, { token: state.token = `secret${++state.given}`, expires_after_seconds: 300 });
+      if (path === '/disconnect') { state.token = ''; return answer(200, { message: '' }); }
       await wait(path === '/release' ? arrives : 0);
       state.stopped = path === '/stop';
       return answer(200, { message: '' });
     }
-    if (path === '/status') return answer(200, { status: 'Ready', errors: state.errors, ...(next && { stopped: state.stopped, release_needed: state.stopped }) });
+    if (path === '/status') return answer(200, { status: 'Ready', errors: state.errors, ...(next && { stopped: state.stopped, release_needed: state.stopped, connected: state.isTaken || state.token !== '', yours: isMine }) });
     if (motion && state.stopped) return answer(409, { error: 'Stopped; POST /release before moving' });
     if (motion) {
       if (!isStop(motion)) await wait(arrives);
@@ -101,7 +108,7 @@ const checks = {
     assert.ok(!state.arm.needsRelease && !state.arm.text);
     http.send({ command: 'home' });
     await wait(50);
-    assert.deepEqual(state.paths, ['/stop', '/move', '/release', '/move']);
+    assert.deepEqual(state.paths, ['/stop', '/connect', '/move', '/release', '/move']);
   }),
   'a stop before the first status finds the right way': () => robot({ next: true, delays: { '/status': 200 } }, async ({ http, state }) => {
     http.send({ command: 'stop' });
@@ -122,6 +129,69 @@ const checks = {
     state.errors = ['Clear the area, then /release'];
     await wait(1100);
     assert.deepEqual([state.arm.needsRelease, state.arm.text], [true, 'Clear the area, then /release']);
+  }),
+  'one connection for all commands, it ends with the page and stays out of the log': async () => {
+    let kept;
+    await robot({ next: true }, async ({ http, state, lines }) => {
+      kept = state;
+      assert.deepEqual(state.paths, [], 'looking needs no connection');
+      http.send({ command: 'home' });
+      http.send({ command: 'gripper', open: true });
+      http.send({ command: 'get_status' });
+      await wait(100);
+      assert.deepEqual(state.paths, ['/connect', '/move', '/move']);
+      assert.ok(!lines.join().includes('secret'));
+    });
+    await wait(20);
+    assert.deepEqual([kept.paths.at(-1), kept.token], ['/disconnect', '']);
+  },
+  'closed while it connects: the robot is free again': async () => {
+    let kept;
+    await robot({ next: true, delays: { '/connect': 100 } }, async ({ http, state }) => {
+      kept = state;
+      http.send({ command: 'gripper', open: true });
+      await wait(50);
+    });
+    await wait(150);
+    assert.deepEqual([kept.paths, kept.token], [['/connect', '/disconnect'], '']);
+  },
+  'after a restart of the robot the next command connects again': () => robot({ next: true }, async ({ http, taken, state }) => {
+    http.send({ command: 'home' });
+    await wait(50);
+    state.token = 'lost with the restart';
+    http.send({ command: 'gripper', open: true });
+    await wait(50);
+    assert.deepEqual([taken.length, state.paths], [2, ['/connect', '/move', '/move', '/connect', '/move']]);
+  }),
+  'somebody else is connected: watching and stopping still work': () => robot({ next: true }, async ({ http, taken, state }) => {
+    state.isTaken = true;
+    await wait(1100);
+    assert.match(state.arm.text, /Somebody else/);
+    http.send({ command: 'home' });
+    await wait(50);
+    assert.deepEqual([taken.length, state.arm.text], [0, 'In use for 1 minute']);
+    http.send({ command: 'stop' });
+    await wait(50);
+    assert.ok(state.stopped);
+  }),
+  'a stop while it connects wins': () => robot({ next: true, delays: { '/position': 100 } }, async ({ http, taken, state }) => {
+    http.send({ command: 'move', direction: 'up' });
+    await wait(20);
+    http.send({ command: 'stop' });
+    await wait(300);
+    assert.deepEqual([taken.length, state.stopped], [0, true]);
+  }),
+  'a page nobody looks at does not keep the connection': () => robot({ next: true }, async ({ http, state }) => {
+    http.send({ command: 'home' });
+    await wait(50);
+    globalThis.document = { hidden: true };
+    state.tokens.length = 0;
+    await wait(1100);
+    delete globalThis.document;
+    assert.ok(state.tokens.length && state.tokens.every((one) => one.endsWith('false')));
+    http.send({ command: 'gripper', open: true });
+    await wait(50);
+    assert.equal(state.given, 1, 'the token is still there');
   }),
   'limits come from the robot, if it has them': async () => {
     await robot({ next: true }, async ({ state }) => assert.deepEqual(state.arm.limits, { j1: { min: -170, max: 160 }, j4: { min: -90, max: 80 } }));
