@@ -49,4 +49,4 @@ ESP32 opens AP Luke-<id> if it has no Wi‑Fi. Captive portal for home network. 
 
 Control stack
 Target: thin firmware (motors, kinematics, Wi‑Fi, /ws); browser does voice, camera, gamepad, sliders, AI. Custom Python/C++/JS/C# on top is in scope.
-Current Server/src/main.cpp is Wi‑Fi + OTA only. No WebSocket, no set_joints yet. Motor/kinematics code is in Server/lib. The /ws JSON commands (get_status, set_joints, home, gripper, voice) are the web-app contract, not shipped firmware behavior.
+The firmware is in Server/Robot and Server/Camera and speaks HTTP (API 4.0.0, see FakeRobot/OpenApi.json), no WebSocket. The /ws JSON commands (get_status, set_joints, home, gripper, voice) are the web-app contract, not shipped firmware behavior.

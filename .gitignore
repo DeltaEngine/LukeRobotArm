@@ -24,5 +24,6 @@ artifacts/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
-Server/include/WifiCredentials.h
 */.pio
+
+__pycache__/
