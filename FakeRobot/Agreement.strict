@@ -1,0 +1,60 @@
+has varied Texts
+constant None = ""
+constant Sample = Agreement(("error", "errors"))
+constant object = "object"
+constant array = "array"
+constant string = "string"
+constant number = "number"
+constant integer = "integer"
+constant wanted = Json("{\"a\":1,\"b\":\"x\",\"error\":\"No\"}")
+Find(item Json, expected Json, place = "answer") Text
+	Sample.Find(Json("{\"a\":2.5,\"b\":\"x\",\"error\":\"Never\"}"), wanted) is None
+	Sample.Find(Json("{\"a\":\"1\",\"b\":\"x\",\"error\":\"No\"}"), wanted) is "answer.a is not number"
+	Sample.Find(Json("\"y\""), Json("\"x\"")) is "answer is not \"x\""
+	kind = Kind(expected)
+	if Kind(item) is not kind
+		return place + " is not " + kind
+	if kind is
+		object then FindField(item, expected, place)
+		array then FindElement(item, expected, place)
+		number then None
+		else item.text.Trim is expected.text.Trim then None else place + " is not " + expected.text.Trim
+Kind(item Json) Text
+	Agreement.Kind(Json("1")) is "number" and Agreement.Kind(Json("1.5")) is "number"
+	Agreement.Kind(Json("null")) is "null"
+	kind = Schema.GetType(item)
+	kind is integer then number else kind
+FindField(item Json, expected Json, place Text) Text
+	Sample.FindField(Json("{\"a\":1}"), Json("{\"a\":1,\"b\":1}"), "x") is "x.b is missing"
+	Sample.FindField(Json("{\"a\":1,\"c\":1}"), Json("{\"a\":1}"), "x") is "x.c is not in the contract"
+	for expected.Keys
+		if value is not in item.Keys
+			return place + "." + value + " is missing"
+	for item.Keys
+		inside = place + "." + value
+		if value is not in expected.Keys
+			return inside + " is not in the contract"
+		found = value is in varied then Compare(item(value), expected(value), inside) else Find(
+			item(value), expected(value), inside)
+		if found is not None
+			return found
+	None
+Compare(item Json, expected Json, place Text) Text
+	Sample.Compare(Json("[\"a\"]"), Json("[\"b\",\"c\"]"), "x") is None
+	Sample.Compare(Json("[]"), Json("[\"b\"]"), "x") is "x is empty or not"
+	Sample.Compare(Json("1"), Json("\"a\""), "x") is "x is not string"
+	Sample.Compare(Json("\"\""), Json("\"a\""), "x") is "x is empty or not"
+	kind = Kind(expected)
+	if Kind(item) is not kind
+		return place + " is not " + kind
+	Schema.Measure(item) is 0 is (Schema.Measure(expected) is 0) then None else place + " is empty or not"
+FindElement(item Json, expected Json, place Text) Text
+	Sample.FindElement(Json("[1]"), Json("[1,2]"), "x") is "x has another length"
+	Sample.FindElement(Json("[1,\"a\"]"), Json("[1,2]"), "x") is "x[1] is not number"
+	if item.Elements.Length is not expected.Elements.Length
+		return place + " has another length"
+	for item.Elements
+		found = Find(value, expected.Elements(index), place + "[" + index + "]")
+		if found is not None
+			return found
+	None

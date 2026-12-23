@@ -9,6 +9,7 @@ has isStopped = false
 has warning = ""
 constant faulted = ("255", "0", "0", "blink")
 constant halted = ("255", "0", "0", "solid")
+constant starting = ("255", "128", "0", "blink")
 constant Start = RobotState(SimulatedArm.Of(SimulatedArm.ThreeAxis), color = ("255", "255", "255", "solid"))
 constant pick = "{\"description\":\"Pick\",\"commands\":[{\"type\":\"joints\",\"j1\":20},{\"type\":\"grip\",\"percent\":50}]}"
 constant Moving = Start.Ask("/move", pick)
@@ -19,6 +20,13 @@ constant Halting = Next.Ask("/move", pick).After(0.5).Ask("/stop", "")
 constant stopPath = "/stop"
 constant releasePath = "/release"
 constant unclear = "Base angle unknown after a restart. Clear the area, then /release: the base turns slowly to its end stop"
+constant stalled = "Column stalled. Remove the obstacle, empty the gripper, then /release: the column is homed again"
+constant Stalled = Start.Ask("/fake/stalled", "")
+constant raising = "{\"commands\":[{\"type\":\"joints\",\"p\":200}]}"
+constant columnIndex = 2
+constant identityPath = "/.well-known/luke"
+constant described = ("Hand rotation", "Hand pitch", "Gripper rotation")
+constant named = ("Wrist roll", "Wrist pitch", "Wrist yaw")
 constant limited = ("j1", "j2", "", "j3", "j4", "j5")
 constant parametersPath = "/parameters"
 constant swaggerPath = "/swagger"
@@ -71,11 +79,28 @@ Show(path Text) HttpReply
 	Start.Show("/position").body is PositionReport(Start.arm).Written.text
 	if path is
 		"/status" then HttpReply(HttpReply.Fine, Status.text)
-		"/position" then HttpReply(HttpReply.Fine, PositionReport(arm).Written.text)
+		"/position" then HttpReply(HttpReply.Fine, Position)
+		identityPath then Identity
 		parametersPath then ShownParameters
 		swaggerPath then HttpReply(HttpReply.Fine, swaggerPage, HttpReply.Html)
 		"/" then HttpReply(HttpReply.Moved, swaggerPath)
 		else HttpReply.Failed(HttpReply.Missing, notFound)
+Position Text
+	Start.Position.IndexOf("Hand pitch") > 0 and Next.Position.IndexOf("Hand pitch") < 0
+	Json(Next.Position)("motors").Elements(3)("name") to Text is "Wrist pitch"
+	mutable text = PositionReport(arm).Written.text
+	if isNext
+		for described
+			text = text.Replace(value, named(index))
+	text
+Identity HttpReply
+	Start.Identity.status is 404
+	Json(Next.Identity.body)("ready").text is "true" and Json(Next.Identity.body)("api") to Text is "4.1.0"
+	if isNext is false
+		return HttpReply.Failed(HttpReply.Missing, notFound)
+	known = JsonWriter.Object.With("type", "luke-robot").With("version", 1).With("id", "Luke-A1B2C3")
+	placed = known.With("host", "Luke-A1B2C3.local").With("ip", local).With("ready", isReady)
+	HttpReply(HttpReply.Fine, placed.With("api", "4.1.0").With("build", "fake").text)
 ShownParameters HttpReply
 	Start.ShownParameters.body is ParameterSet.Active.Written.text
 	Start.Ask("/fake/starting", "").ShownParameters.status is 409
@@ -95,6 +120,7 @@ Status JsonWriter
 	Json(Start.Status.text)("status") to Text is "Ready" and Json(Broken.Status.text)("status") to Text is "Failed"
 	Json(Broken.Status.text)("errors").Elements.First to Text is Broken.arm.failure
 	Json(Halting.Status.text)("stopped").text is "true" and Json(Start.Status.text)("stopped").text is ""
+	Json(Stalled.Status.text)("release_needed").text is "true" and Json(Stalled.Status.text)("stopped").text is "false"
 	Json(Start.Ask("/fake/waiting", "").Status.text)("errors").Elements.First to Text is unclear
 	reason = arm.failure + warning
 	hasFailed = reason is not ""
@@ -102,9 +128,9 @@ Status JsonWriter
 	started = JsonWriter.Object.With("errors", errors).With(
 		"status", hasFailed then "Failed" else isReady then "Ready" else "Initializing")
 	found = started.With("ip", local).With("servo_motors", 6).With("dc_motor", true)
-	light = hasFailed then faulted else isStopped then halted else color
+	light = isStopped then halted else hasFailed then faulted else isReady then color else starting
 	shown = found.With("color", LightRequest.Write(light)).With("vision_ip", local)
-	isNext then shown.With("stopped", isStopped).With("release_needed", isStopped) else shown
+	isNext then shown.With("stopped", isStopped).With("release_needed", isStopped or warning is not "") else shown
 Gripper(path Text) HttpReply
 	Start.Gripper("/identify_gripper").body is "{\"detected\":true,\"gripper\":3,\"gripperHeight\":237.55}"
 	Start.Gripper("/calibrate_gripper").body is "{\"message\":\"Gripper calibration started\"}"
@@ -123,6 +149,7 @@ Fake(parts Texts) RobotState
 		"starting" then RobotState(done, isReady = false)
 		"next" then RobotState(done, isNext = true)
 		"waiting" then RobotState(done, isNext = true, isReady = false, isStopped = true, warning = unclear)
+		"stalled" then RobotState(done, isNext = true, warning = stalled)
 		"lost" then done.Lose(parts.Last)
 		else Refuse(HttpReply.Missing, unknownFault)
 Lose(duration Text) RobotState
@@ -165,7 +192,17 @@ Plan(motion) SimulatedArm
 	Start.Ask("/fake/starting", "").Plan(Motion.Read(pick)) is Error("Robot is initializing")
 	if isStopped
 		return Error("Stopped; POST /release before moving")
+	if warning is stalled and UsesColumn(motion)
+		return Error(stalled)
 	isReady then arm.Submit(motion) else Error("Robot is initializing")
+UsesColumn(motion) Boolean
+	Start.UsesColumn(Motion.Read(raising)) and Start.UsesColumn(Motion.Read(pick)) is false
+	Stalled.Ask("/move", raising).reply is HttpReply.Failed(400, stalled) and Stalled.Ask("/move", pick).reply.status is 200
+	Stalled.Ask("/release", "").Ask("/move", raising).reply.status is 200
+	for motion.commands
+		if value.IsCartesian or columnIndex is in value.given
+			return true
+	false
 IsConflict(reason Text) Boolean
 	Start.IsConflict("Motion queue is full (16 motions)") and Start.IsConflict(Planner.Outside) is false
 	for conflicts

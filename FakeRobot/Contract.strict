@@ -28,6 +28,11 @@ constant contentField = "content"
 constant resetPath = "/fake/reset"
 constant stopPath = "/stop"
 constant releasePath = "/release"
+constant agreedFile = "Contract/Robot.json"
+constant nextPath = "/fake/next"
+constant states = ("starting", "ready", "moving", "stopped", "waiting after a restart", "column stalled")
+constant ways = ("/fake/next /fake/starting", "/fake/next", "/fake/next /move", "/fake/next /stop", "/fake/waiting", "/fake/stalled")
+constant far = "{\"commands\":[{\"type\":\"joints\",\"j1\":90,\"j2\":90,\"p\":300}]}"
 constant raising = "{\"gripperHeight\":240}"
 Run(chosen = FakeRobot.Port) slow
 	problems = Contract(chosen, Json(File(FakeRobot.Description).ReadText)).Problems
@@ -41,7 +46,7 @@ Problems Texts slow
 	if Restart is not fine
 		return List(Text) + "no fake robot on port " + port
 	found = Described + Listed + Refuse(movePath, refusedMoves) + Refuse("/color", refusedColors)
-	found + Refuse(parametersPath, refusedValues) + Busy + Full + Failed + Lost + Halted
+	found + Refuse(parametersPath, refusedValues) + Busy + Full + Failed + Lost + Halted + Agreed
 Ask(method Text, path Text, body = "") HttpResponse slow
 	contract.Ask("GET", statusPath).status is 0
 	response = Http.Fetch(method, "http://127.0.0.1:" + port + path, body, "Content-Type: application/json", patience)
@@ -125,10 +130,47 @@ Lost Texts slow
 Halted Texts slow
 	contract.Halted.Length is 9
 	ignore(Restart)
-	before = Expect(missing, post, stopPath) + Expect(fine, post, "/fake/next") + Expect(fine, post, movePath, slow)
+	before = Expect(missing, post, stopPath) + Expect(fine, post, nextPath) + Expect(fine, post, movePath, slow)
 	during = before + Expect(fine, post, stopPath) + Expect(conflict, post, movePath, slow)
 	isShown = Json(Ask(get, statusPath).body)("stopped").text is "true"
 	hasLimits = Json(Ask(get, parametersPath).body)("jointLimits").Keys.Length is 5
 	shown = isShown and hasLimits then List(Text) else List(Text) + "the stop or the joint limits are not shown"
 	after = Expect(fine, post, releasePath) + Expect(fine, post, movePath, slow)
 	during + shown + after + Expect(fine, post, resetPath)
+Agreed Texts slow
+	contract.Agreed.Length > states.Length
+	agreed = Json(File(agreedFile).ReadText)
+	mutable varied = List(Text)
+	for agreed("varies").Elements
+		varied = varied + (value to Text)
+	mutable found = List(Text)
+	for agreed("states").Elements
+		given = value("given") to Text
+		place = states.Index(given)
+		ignore(Restart)
+		if place < 0
+			found = found + ("no way to the state " + given)
+		else
+			found = found + Reach(ways(place)) + Keep(value("exchanges"), varied, given)
+	found
+Reach(way Text) Texts slow
+	contract.Reach("/fake/next /move").Length is 2
+	mutable found = List(Text)
+	for way.Split(" ")
+		found = found + Expect(fine, post, value, value is movePath then far else "")
+	found
+Keep(exchanges Json, varied Texts, given Text) Texts slow
+	contract.Keep(Json("[{\"method\":\"GET\",\"path\":\"/status\",\"status\":200}]"), List(Text), "ready").Length is 1
+	mutable found = List(Text)
+	for exchanges.Elements
+		path = value("path") to Text
+		body = value("body").text
+		response = Ask(value("method") to Text, path, body)
+		place = given + ": " + path + " " + body
+		if response.status is not value("status") to Number
+			found = found + (place + gives + response.status)
+		else
+			wrong = Agreement(varied).Find(Json(response.body), value("answer"), place)
+			if wrong is not ""
+				found = found + wrong
+	found

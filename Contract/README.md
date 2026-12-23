@@ -6,6 +6,7 @@ API is `/swagger.json` on the robot. This file only holds what the Control page 
 
     npm run contract-check          in lukerobotarm.com: plays the answers to the page and compares what it sends
 
+The contract test of `../FakeRobot` asks the fake robot the same questions, so work without a robot follows the contract too.
 The test of the firmware asks the real program the same questions on the PC. It comes with the firmware 4.1.0.
 
 ## What both sides rely on
