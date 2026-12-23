@@ -1,10 +1,10 @@
-has geometry = Geometry.Shipped
+has geometry
 has base = ServoRange.Base
 has arm = ServoRange.Uncalibrated
 has roll = ServoRange.Uncalibrated
 has pitch = ServoRange.Pitch
 has yaw = ServoRange.Uncalibrated
-constant Firmware = Limits(Geometry.Shipped)
+constant Firmware = Limits(SimulatedArm.Lengths)
 constant Names = ("Base", "Arm", "Column", "Wrist roll", "Wrist pitch", "Wrist yaw", "Gripper")
 constant ColumnIndex = 2
 constant GripIndex = 6
@@ -33,7 +33,7 @@ Highest(index Number) Number
 	Firmware.Highest(4) is 87.890625
 	index is ColumnIndex then geometry.MovableZDistance else index is GripIndex then 100 else Range(index).Highest
 FindExceeded(joints) Text
-	Firmware.FindExceeded(Joints.Home) is ""
+	Firmware.FindExceeded(SimulatedArm.Home) is ""
 	Firmware.FindExceeded(Joints(arm = 200)) is "Arm"
 	Firmware.FindExceeded(Joints(column = 400)) is "Column"
 	for joints.Numbers

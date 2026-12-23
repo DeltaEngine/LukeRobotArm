@@ -1,37 +1,61 @@
-has baseHeight = 85.765
-has leadScrewDistance = 122.429
-has armOneLength = 277.458
-has ArmTwoLength = 212.994
-has gripperHeight = 222.55
-has MovableZDistance = 370
+has baseHeight = 0
+has leadScrewDistance = 0
+has armOneLength = 0
+has ArmTwoLength = 0
+has gripperHeight = 0
+has MovableZDistance = 0
 has DcSpeedFactor = 1
-has targetVelocitySteps = 1500
-has targetAcceleration = 25
-constant Shipped = Geometry(gripperHeight = 222.55)
-constant ThreeAxis = Geometry(gripperHeight = 237.55)
+has targetVelocitySteps = 0
+has targetAcceleration = 0
+constant sample = SimulatedArm.Lengths
+constant Names = ("baseHeight", "leadScrewDistance", "armOneLength", "armTwoLength", "gripperHeight", "movableZDistance", "dcSpeedFactor", "targetVelocitySteps", "targetAcceleration")
+constant Other = Json("{\"baseHeight\":100,\"leadScrewDistance\":120,\"armOneLength\":300,\"armTwoLength\":180,\"gripperHeight\":200,\"movableZDistance\":400,\"dcSpeedFactor\":1,\"targetVelocitySteps\":1000,\"targetAcceleration\":20}")
 constant Tilt = 20
 constant tiltCos = Degrees(Tilt).Cos
 constant tiltSin = Degrees(Tilt).Sin
+Read(json) Geometry
+	Geometry.Read(Other) is Geometry.Of((100, 120, 300, 180, 200, 400, 1, 1000, 20))
+	Geometry.Read(Json("{\"baseHeight\":85}")) is Error("The robot gives no valid leadScrewDistance")
+	mutable read = List(Number)
+	for Names
+		number = json(value).text.Trim to Number
+		if number is Error or number < 0
+			return Error("The robot gives no valid " + value)
+		read = read + number
+	Of(read)
+Of(numbers Numbers) Geometry
+	Geometry.Of((1, 2, 3, 4, 5, 6, 7, 8, 9)).gripperHeight is 5
+	Geometry(
+		Geometry(numbers(0), numbers(1), numbers(2), numbers(3)),
+		gripperHeight = numbers(4),
+		MovableZDistance = numbers(5),
+		DcSpeedFactor = numbers(6),
+		targetVelocitySteps = numbers(7),
+		targetAcceleration = numbers(8)
+	)
+Home Joints
+	sample.Home is Joints(column = 185)
+	Joints(column = MovableZDistance / 2)
 Height(column Number) Number
-	Geometry.Height(0).IsNearlyEqual(-21.73937)
-	Geometry.Height(370).IsNearlyEqual(325.9469)
-	ThreeAxis.Height(0).IsNearlyEqual(-36.73937)
+	sample.Height(0).IsNearlyEqual(-21.73937)
+	sample.Height(370).IsNearlyEqual(325.9469)
+	SimulatedArm.ThreeAxis.Height(0).IsNearlyEqual(-36.73937)
 	baseHeight + (leadScrewDistance + column) * tiltCos - gripperHeight
 Column(height Number) Number
-	Geometry.Column(Geometry.Height(185)).IsNearlyEqual(185)
-	Geometry.Column(-21.73937).Absolute < 0.0001
+	sample.Column(sample.Height(185)).IsNearlyEqual(185)
+	sample.Column(-21.73937).Absolute < 0.0001
 	(height - baseHeight + gripperHeight) / tiltCos - leadScrewDistance
 ArmOne(column Number) Number
-	Geometry.ArmOne(0).IsNearlyEqual(235.5848)
-	Geometry.ArmOne(370).IsNearlyEqual(109.0374)
+	sample.ArmOne(0).IsNearlyEqual(235.5848)
+	sample.ArmOne(370).IsNearlyEqual(109.0374)
 	armOneLength - (leadScrewDistance + column) * tiltSin
 ServoOneVelocity Number
-	Geometry.ServoOneVelocity is 3000
+	sample.ServoOneVelocity is 3000
 	2 * targetVelocitySteps
 ServoOneAcceleration Number
-	Geometry.ServoOneAcceleration is 50
+	sample.ServoOneAcceleration is 50
 	2 * targetAcceleration
 MinStepsToFullSpeed(velocity Number, acceleration Number) Number
-	Geometry.MinStepsToFullSpeed(3000, 50) is 1800
-	Geometry.MinStepsToFullSpeed(1500, 25) is 900
+	sample.MinStepsToFullSpeed(3000, 50) is 1800
+	sample.MinStepsToFullSpeed(1500, 25) is 900
 	(velocity * velocity / (100 * acceleration)).Floor

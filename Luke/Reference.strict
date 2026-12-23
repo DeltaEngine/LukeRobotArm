@@ -1,6 +1,6 @@
 has lines Texts
 constant recorded = "Luke/Reference/Reference.csv"
-constant arms = Kinematics(Geometry.Shipped)
+constant arms = Kinematics(SimulatedArm.Lengths)
 constant Sample = Reference(("Forward,0,0,185,385.305023,0,152.103775", "Progress,0.5,0.75", "Limit,1,183,1"))
 constant mismatch = 1000
 constant NoClearance = -1000

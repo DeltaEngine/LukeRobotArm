@@ -21,7 +21,7 @@ async function robot({ delays = {}, arrives = 0, refuse = () => false }, use) {
     }
     await wait(state.delays[path] ?? 0);
     signal?.throwIfAborted();
-    if (path === '/parameters') return answer(200, { movableZDistance: 370 });
+    if (path === '/parameters') return answer(200, { movableZDistance: 420 });
     return answer(200, motion ? { motions: 1, description: '' } : {
       cartesian_mm: { x: 300, y: 0, z: 100 }, column_height_mm: 185,
       motors: [{ name: 'Base', angle: 20 }, { name: 'Hand rotation', angle: 5 }, { name: 'Gripper', percent: 40 }],
@@ -68,6 +68,11 @@ const checks = {
     await wait(200);
     assert.equal(taken.length, 1);
     assert.ok(isStop(last(taken)));
+  }),
+  'home is half the travel the robot names': () => robot({}, async ({ http, taken }) => {
+    http.send({ command: 'home' });
+    await wait(100);
+    assert.equal(last(taken)?.commands[0].p, 210);
   }),
   'a refused stop is tried with the gripper': () => robot({ refuse: (motion) => motion.commands[0].type === 'joints' }, async ({ http, taken }) => {
     http.send({ command: 'stop' });

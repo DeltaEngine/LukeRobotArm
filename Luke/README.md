@@ -6,8 +6,8 @@ The rules are those of the firmware "Luke Robot v3", r161. Its files are named b
 
 | Type | What it holds | Firmware |
 | --- | --- | --- |
-| `Geometry` | all lengths and speeds, the only place for them | constants.h:50-65 |
-| `ServoRange`, `Limits` | allowed angles, column 0 to 370 mm, gripper 0 to 100 % | servo.cpp:32-48, constants.h:74, Luke.cpp:337-346 |
+| `Geometry` | all lengths and speeds, read from the answer of `GET /parameters`; it holds no values itself | constants.h:50-65 |
+| `ServoRange`, `Limits` | allowed angles, column 0 to `movableZDistance`, gripper 0 to 100 % | servo.cpp:32-48, constants.h:74, Luke.cpp:337-346 |
 | `Kinematics` | joints to position, position to joints, nearest reachable point | kinematics.cpp:13-76 |
 | `Trajectory` | path with clearance height, soft start and stop, duration | motion.h:144-161, motion.cpp:606-608 |
 | `Command`, `CommandReader`, `Motion` | the JSON of `/move`, same error texts | WebServer.cpp:25-237 |
@@ -21,7 +21,8 @@ Joints: `base`, `arm`, `roll`, `pitch` and `yaw` in degrees (j1 to j5), `column`
 ## What is assumed
 
 - r161 names three motors "Wrist roll", "Wrist pitch" and "Wrist yaw", its own API description says "Hand rotation", "Hand pitch" and "Gripper rotation". `PositionReport` follows the description.
-- The geometry is the default of the firmware. For the three-axis gripper use `Geometry.ThreeAxis`.
+- Only the robot knows its lengths. `SimulatedArm.Lengths` and `SimulatedArm.ThreeAxis` stand in for a robot in the simulated arm, the fake robot and the tests, nowhere else.
+- `ServoRange` holds the only copy of the joint limits. `GET /parameters` does not give them yet; when it does, the copy goes.
 - The limits are those of an arm that is not calibrated. A real arm stores its own, narrower ones: pass them to `Limits`.
 - The column speeds up with 600 mm/s², that is a guess. The firmware controls it by its measured position.
 - The base servo turns twice as fast as the base (motion.cpp:306-323), so the base is as fast as the arm.

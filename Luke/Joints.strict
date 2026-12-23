@@ -5,7 +5,6 @@ has roll = 0
 has pitch = 0
 has yaw = 0
 has grip = 10
-constant Home = Joints(column = 185)
 constant Count = 7
 constant Sample = Joints(1, 2, 3, 4, 5, 6, 7)
 Numbers Numbers

@@ -1,11 +1,14 @@
 has arm = SimulatedArm.Ready
-has goal = Joints.Home
-has sent = Joints.Home
+has goal = SimulatedArm.Home
+has sent = SimulatedArm.Home
 has speed = 65
 has message = ""
 has path List(Vector3)
 has seconds = 0
 has owed = 0
+has source = Simulated
+constant Simulated = "Simulated arm, no robot connected"
+constant Measured = "Simulated arm with the lengths of the connected robot"
 constant Start = ControlState(speed = 65)
 constant OutOfReach = "Out of reach: this is the nearest place the hand can go"
 constant raisedPitch = -90
@@ -14,9 +17,27 @@ constant longestSeconds = 20
 constant dotSteps = 4
 constant most = 0.1
 constant target = Vector3(200, 200, 100)
+constant Other = Start.Connect(Geometry.Other.text)
+constant longer = "{\"movableZDistance\":420,\"armOneLength\":310}"
+constant robot = RobotState.Start.Ask("/parameters", longer).Answer(HttpRequest("GET", "/parameters"))
 constant Aimed = Start.Reach(target)
 constant Moving = Aimed.Move
 constant Failing = ControlState(Start, arm = SimulatedArm(SimulatedArm.Ready, failure = "Broken"))
+Connect(parameters Text) ControlState
+	Other.Highest(2) is 400 and Other.Hand.DistanceTo(Start.Hand) > 5 and Other.source is Measured
+	Other.Connect("") is Start and Start.Connect("{}").message is "The robot gives no valid baseHeight"
+	Other.Turn(1, 40).Connect(Geometry.Other.text) is Other.Turn(1, 40)
+	Start.Connect(robot.reply.body).Highest(2) is 420 and Start.Connect(robot.reply.body).arm.limits.geometry.armOneLength is 310
+	if parameters is ""
+		return Of(SimulatedArm.Lengths, Simulated)
+	read = Geometry.Read(Json(parameters))
+	read is Error then ControlState(value, message = read.Name) else Of(read, Measured)
+Of(geometry, name Text) ControlState
+	Start.Of(SimulatedArm.ThreeAxis, "a").Hand.Z.IsNearlyEqual(Start.Hand.Z - 15, 0.001)
+	if arm.limits.geometry is geometry
+		return ControlState(value, source = name)
+	home = geometry.Home
+	ControlState(speed = speed, arm = SimulatedArm.Of(geometry), goal = home, sent = home, source = name)
 Lowest(index Number) Number
 	Start.Lowest(4) is -90 and Start.Lowest(2) is 0 and Start.Lowest(0) < -175
 	index is pitchIndex then raisedPitch else arm.limits.Lowest(index)
@@ -40,7 +61,7 @@ Reach(point Vector3) ControlState
 		return ControlState(value, message = OutOfReach)
 	Aim(planned.joints, near.DistanceTo(point) > 1 then OutOfReach else "")
 Aim(joints, note Text) ControlState
-	Start.Aim(Joints.Home, "a").message is "a" and Start.Aim(Joints.Home, "").path.Length is 0
+	Start.Aim(SimulatedArm.Home, "a").message is "a" and Start.Aim(SimulatedArm.Home, "").path.Length is 0
 	Aimed.path.Length > 5 and Aimed.path.Last.DistanceTo(target) < 5
 	aimed = ControlState(value, goal = joints, message = note, path = List(Vector3), seconds = 0)
 	aimed.IsPending then aimed.Foresee else aimed
@@ -95,8 +116,8 @@ Stop ControlState
 	held = stopped.drive.targets
 	ControlState(value, arm = stopped, goal = held, sent = held, message = "Stopped", path = List(Vector3))
 Home ControlState
-	Aimed.Home.goal is Joints.Home and Aimed.Home.IsPending is false
-	Aim(Joints.Home, "")
+	Aimed.Home.goal is SimulatedArm.Home and Other.Home.goal.column is 200 and Aimed.Home.IsPending is false
+	Aim(arm.limits.geometry.Home, "")
 After(passed Number) ControlState
 	Start.After(0.03).arm.now.IsNearlyEqual(0.025) and Start.After(0.03).owed.IsNearlyEqual(0.005)
 	Start.After(5).arm.now.IsNearlyEqual(0.1)

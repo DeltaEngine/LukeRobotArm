@@ -1,6 +1,6 @@
-has geometry = Geometry.Shipped
-has joints = Joints.Home
-has targets = Joints.Home
+has geometry
+has joints
+has targets Joints
 has speeds = Drive.Still
 has percentage = 65
 has blocked = -1
@@ -11,13 +11,13 @@ constant accelerationUnit = 100
 constant gripSteps = 40.76
 constant servoReach = 1.7578125
 constant columnReach = 1
-constant Standing = Drive(percentage = 65)
+constant Standing = Drive(SimulatedArm.Lengths, SimulatedArm.Home, SimulatedArm.Home)
 constant Going = Standing.Toward(Joints(90, 0, 285), 100)
 Toward(pose Joints, speed Number) Drive
 	Going.targets.base is 90 and Going.percentage is 100
 	Drive(value, targets = pose, percentage = speed)
 Step Drive
-	Standing.Step.joints is Joints.Home
+	Standing.Step.joints is SimulatedArm.Home
 	Going.Step.joints.base > 0 and Going.Step.joints.column > 185 and Going.Step.joints.arm is 0
 	Drive(Going, blocked = 0).Step.joints.base is 0
 	mutable positions = List(Number)

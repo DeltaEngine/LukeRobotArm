@@ -1,7 +1,7 @@
 has limits
 has joints
 has isPositive = true
-constant Ready = Planner(Limits.Firmware, Joints.Home)
+constant Ready = Planner(Limits.Firmware, SimulatedArm.Home)
 constant Folded = Planner(Limits.Firmware, Joints(0, -90, 185), false)
 constant narrow = Limits(Limits.Firmware, arm = ServoRange.Uncalibrated.Calibrated(1000))
 constant pathSamples = 64
@@ -31,7 +31,7 @@ Turn(command) Planner
 	Ready.Turn(Command.Turn(Joints(10, -20, 30), (0, 1))).joints is Joints(10, -20, 185)
 	Ready.Turn(Command.Turn(Joints(10, -20, 30), 1)).isPositive is false
 	Ready.Turn(Command.Turn(Joints(200), 0)) is Error("Base outside calibrated range")
-	Ready.Turn(Command.Turn(Joints.Home, List(Number))) is Error("Supply j1..j5 or column displacement p")
+	Ready.Turn(Command.Turn(SimulatedArm.Home, List(Number))) is Error("Supply j1..j5 or column displacement p")
 	if command.given.Length is 0
 		return Error("Supply j1..j5 or column displacement p")
 	mutable turned = joints
@@ -58,7 +58,7 @@ Reach(point Vector3) Planner
 	Ready.Reach(above).Position.DistanceTo(above) < 0.001
 	Ready.Reach(above).isPositive and Folded.Reach(above).isPositive is false
 	Ready.Reach(Vector3(500, 0, 100)) is Error(Outside)
-	Planner(narrow, Joints.Home).Reach(Vector3(100, 0, 100)) is Error(Outside)
+	Planner(narrow, SimulatedArm.Home).Reach(Vector3(100, 0, 100)) is Error(Outside)
 	preferred = Side(point, isPositive)
 	if preferred is not Error
 		return preferred

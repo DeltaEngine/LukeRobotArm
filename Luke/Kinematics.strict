@@ -1,6 +1,6 @@
-has geometry = Geometry.Shipped
+has geometry
 constant OutsideWorkspace = "OutsideWorkspace"
-constant sample = Kinematics(Geometry.Shipped)
+constant sample = Kinematics(SimulatedArm.Lengths)
 constant Stretched = sample.Forward(Joints(column = 185))
 constant bent = Joints(30, 60, 100)
 constant folded = Joints(-45, -100, 300)

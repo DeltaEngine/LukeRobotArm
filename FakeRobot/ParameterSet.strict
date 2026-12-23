@@ -4,13 +4,13 @@ constant lowest = (0, 0.001, 0.001, 0.001, 0, 0, 0.001, 0, 1, 1, 1, 1)
 constant highest = (10000, 10000, 10000, 10000, 10000, 10000, 10000, 1, 1000, 1700, 254, 1000)
 constant firstInteger = 8
 constant WristAxes = 3
-constant arm = Geometry.ThreeAxis
+constant arm = SimulatedArm.ThreeAxis
 constant lengths = (arm.baseHeight, arm.leadScrewDistance, arm.armOneLength, arm.ArmTwoLength, arm.gripperHeight, 5.201, arm.MovableZDistance)
 constant motors = (arm.DcSpeedFactor, 300, arm.targetVelocitySteps, arm.targetAcceleration, 1000)
 constant Active = ParameterSet(lengths + motors)
 constant GripperIndex = 4
 Geometry Geometry
-	Active.Geometry is outer.Geometry.ThreeAxis
+	Active.Geometry is SimulatedArm.ThreeAxis
 	lengthened = outer.Geometry(values(0), values(1), values(2), values(3))
 	outer.Geometry(
 		lengthened,

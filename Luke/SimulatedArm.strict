@@ -10,6 +10,9 @@ has settled = 0
 has progressed = 0
 has closest = 0
 has failure = ""
+constant Lengths = Geometry.Of((85.765, 122.429, 277.458, 212.994, 222.55, 370, 1, 1500, 25))
+constant ThreeAxis = Geometry(Lengths, gripperHeight = 237.55)
+constant Home = Lengths.Home
 constant settleSeconds = 0.15
 constant stallSeconds = 2.5
 constant progressDistance = 0.25
@@ -25,8 +28,12 @@ constant bent = Joints(30, 60, 185)
 constant Bending = SimulatedArm(Ready, drive = Drive(Drive.Standing, joints = bent, targets = bent))
 constant blocking = SimulatedArm(Ready, drive = Drive(Drive.Standing, blocked = 0))
 constant failing = blocking.Submit(Reaching).After(6)
+Of(geometry) SimulatedArm
+	SimulatedArm.Of(Lengths) is Ready and SimulatedArm.Of(Geometry.Read(Geometry.Other)).drive.joints.column is 200
+	SimulatedArm.Of(Geometry.Read(Geometry.Other)).Submit(Lowering) is not Error
+	SimulatedArm(Limits(geometry), Drive(geometry, geometry.Home, geometry.Home))
 Current Planner
-	Ready.Current.joints is Joints.Home
+	Ready.Current.joints is Home
 	Planner(limits, drive.joints, isPositive)
 Submit(motion) SimulatedArm
 	Ready.Submit(Reaching).queue.motions.Length is 1

@@ -5,7 +5,7 @@ has isReady = true
 has lostUntil = -1
 has reply = HttpReply.Empty
 constant faulted = ("255", "0", "0", "blink")
-constant Start = RobotState(SimulatedArm(SimulatedArm.Ready, limits = Limits(Geometry.ThreeAxis)), color = ("255", "255", "255", "solid"))
+constant Start = RobotState(SimulatedArm.Of(SimulatedArm.ThreeAxis), color = ("255", "255", "255", "solid"))
 constant pick = "{\"description\":\"Pick\",\"commands\":[{\"type\":\"joints\",\"j1\":20},{\"type\":\"grip\",\"percent\":50}]}"
 constant Moving = Start.Ask("/move", pick)
 constant Broken = Start.Ask("/fake/stall", "").Ask("/move", pick).After(6)

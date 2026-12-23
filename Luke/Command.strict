@@ -4,7 +4,7 @@ has clearance = 80
 has speed = 65
 has percent = 0
 has torque = 45
-has joints = Joints.Home
+has joints = SimulatedArm.Home
 has given Numbers
 constant MoveText = "move"
 constant TrajectoryText = "trajectory"
@@ -19,7 +19,7 @@ Trajectory(point Vector3, height Number) Command
 	Command.Trajectory(Vector3(1, 2, 3), 90).clearance is 90
 	Command(TrajectoryText, target = point, clearance = height)
 Turn(pose Joints, indices Numbers) Command
-	Command.Turn(Joints.Home, 2).type is JointsText
+	Command.Turn(SimulatedArm.Home, 2).type is JointsText
 	Command(JointsText, joints = pose, given = indices)
 Grip(opening Number) Command
 	Command.Grip(40).percent is 40 and Command.Grip(40).torque is 45
