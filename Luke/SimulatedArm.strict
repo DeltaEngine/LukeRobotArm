@@ -81,10 +81,14 @@ Hand Vector3
 	Current.Position
 Step SimulatedArm
 	Ready.Step.now is Axis.Tick
+	Ready.Submit(Lowering).Step.failure is "Low failed: Trajectory start unknown or clearance_z below current z"
 	moved = SimulatedArm(value, drive = drive.Step, now = now + Axis.Tick)
 	if queue.IsEmpty or queue.isFailed
 		return moved
-	next = moved.Begun.Led
+	begun = moved.Begun
+	if begun is Error
+		return moved.Failed(begun.Name)
+	next = begun.Led
 	next is Error then moved.Failed(next.Name) else next.Judged
 Begun SimulatedArm
 	Ready.Submit(Reaching).Begun.started is 0
