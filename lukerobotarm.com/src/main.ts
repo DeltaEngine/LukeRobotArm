@@ -25,6 +25,18 @@ const pageMap: Record<string, () => HTMLElement> = {
   modules: Modules,
 };
 
+// Simulated arm of ../LukeControl in its own frame, #simulator only on `npm run dev`: never in a menu or in dist/.
+// Leaving the page removes the frame, that ends the app and frees its canvas and memory.
+if (import.meta.env.DEV) {
+  pageMap.simulator = () => {
+    const frame = document.createElement('iframe');
+    frame.src = '/simulator/LukeControl.html';
+    frame.title = 'Simulated Luke robot arm';
+    frame.style.cssText = 'display:block;width:100%;height:100%;min-height:80dvh;border:0';
+    return frame;
+  };
+}
+
 const hashAliases: Record<string, string> = { control: 'connect', guides: 'assembly' };
 
 const menuButtons = [

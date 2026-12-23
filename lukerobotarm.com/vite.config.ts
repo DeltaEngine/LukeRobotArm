@@ -1,4 +1,6 @@
-import { defineConfig, loadEnv } from 'vite';
+import { readFile } from 'node:fs/promises';
+import { basename, extname, resolve } from 'node:path';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { handleLukeRequest, isLukeApi } from './server/luke-chat.mjs';
 import { handleCatalogRequest, isCatalogApi } from './server/prices.mjs';
@@ -79,13 +81,38 @@ function lukeChatPlugin(apiKey: string, debug: boolean, mongoUrl: string) {
   };
 }
 
+// Serves the locally built ../LukeControl for #simulator, only on `npm run dev`.
+const simulatorTypes: Record<string, string> = {
+  '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm',
+};
+const simulatorPlugin: Plugin = {
+  name: 'luke-simulator',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use('/simulator', (req, res) => {
+      const file = basename((req.url ?? '').split('?')[0]);
+      readFile(resolve('../LukeControl/Release/Web', file)).then(
+        (data) => {
+          res.setHeader('Content-Type', simulatorTypes[extname(file)] ?? 'application/octet-stream');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(data);
+        },
+        () => {
+          res.statusCode = 404;
+          res.end('Build it first: strict build LukeControl/LukeControl.strict web');
+        },
+      );
+    });
+  },
+};
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const apiKey = env.GEMINI_API_KEY || env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
   const mongoUrl = env.LUKE_MONGO_URL || process.env.LUKE_MONGO_URL || '';
   const debug = mode !== 'production';
   return {
-    plugins: [lukeChatPlugin(apiKey, debug, mongoUrl), VitePWA({
+    plugins: [lukeChatPlugin(apiKey, debug, mongoUrl), simulatorPlugin, VitePWA({
       // Activate updates after existing windows close; never reload during robot control.
       registerType: 'prompt',
       includeAssets: ['favicon.ico', 'app-icon-180.png'],
