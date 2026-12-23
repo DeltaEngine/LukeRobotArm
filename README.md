@@ -37,4 +37,4 @@ In the [Wiki page](https://github.com/DeltaEngine/LukeRobotArm/wiki) you can fin
 
 ## Troubleshooting
 If you face any problems you can head to the Troubleshooting page.
-If you can't find a solution for your problem feel free to [contact us!](mohammed@deltaengine.net)
+If you can't find a solution for your problem feel free to [contact us!](mailto:mohammed@deltaengine.net)
