@@ -31,7 +31,7 @@ To try the control page without a robot, start the fake one of `../FakeRobot` an
 npx vite --mode fake
 ```
 
-`#connect` then talks HTTP (`src/robotHttp.ts`) to 127.0.0.1:8147, through a proxy of the dev server. Without `--mode fake` nothing of it is in the site. The page uses `/stop`, `/release` and the joint limits when the robot has them (`POST /fake/next`), and works without them. `npm run stop-check` checks this.
+`#connect` then talks HTTP (`src/robotHttp.ts`) to 127.0.0.1:8147, through a proxy of the dev server. Without `--mode fake` nothing of it is in the site. The page uses `/stop`, `/release` and the joint limits when the robot has them (`POST /fake/next`), and works without them. `npm run stop-check` checks this. What the page and the robot agree on is in `../Contract`, `npm run contract-check` compares the page with it.
 
 To open the site on your phone in the same network: `npm run dev -- --host` and use the printed network URL. Microphone and camera need a secure context (https or localhost), so on a phone the voice and camera pages may only work on the deployed site.
 

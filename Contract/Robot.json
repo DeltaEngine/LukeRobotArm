@@ -1,0 +1,371 @@
+{
+  "api": "4.1.0",
+  "varies": ["error", "message", "errors", "ip", "vision_ip", "build"],
+  "states": [
+    {
+      "given": "starting",
+      "exchanges": [
+        {
+          "method": "GET",
+          "path": "/.well-known/luke",
+          "status": 200,
+          "answer": {
+            "type": "luke-robot",
+            "version": 1,
+            "id": "Luke-A1B2C3",
+            "host": "Luke-A1B2C3.local",
+            "ip": "192.168.1.42",
+            "ready": false,
+            "api": "4.1.0",
+            "build": "0123abcd"
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/status",
+          "status": 200,
+          "answer": {
+            "errors": [],
+            "status": "Initializing",
+            "ip": "192.0.2.2",
+            "servo_motors": 6,
+            "dc_motor": true,
+            "stopped": false,
+            "release_needed": false,
+            "color": {"r": 255, "g": 128, "b": 0, "mode": "blink"},
+            "vision_ip": "192.0.2.3"
+          }
+        },
+        {"method": "GET", "path": "/parameters", "status": 409, "answer": {"error": "Robot parameters are not initialized"}},
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"commands": [{"type": "joints", "j1": 20}]},
+          "status": 400,
+          "answer": {"error": "Robot is initializing"}
+        }
+      ]
+    },
+    {
+      "given": "ready",
+      "exchanges": [
+        {
+          "method": "GET",
+          "path": "/.well-known/luke",
+          "status": 200,
+          "answer": {
+            "type": "luke-robot",
+            "version": 1,
+            "id": "Luke-A1B2C3",
+            "host": "Luke-A1B2C3.local",
+            "ip": "192.168.1.42",
+            "ready": true,
+            "api": "4.1.0",
+            "build": "0123abcd"
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/status",
+          "status": 200,
+          "answer": {
+            "errors": [],
+            "status": "Ready",
+            "ip": "192.0.2.2",
+            "servo_motors": 6,
+            "dc_motor": true,
+            "stopped": false,
+            "release_needed": false,
+            "color": {"r": 255, "g": 255, "b": 255, "mode": "solid"},
+            "vision_ip": "192.0.2.3"
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/position",
+          "status": 200,
+          "answer": {
+            "motors": [
+              {"name": "Base", "angle": 20},
+              {"name": "Arm", "angle": 10},
+              {"name": "Wrist roll", "angle": 5},
+              {"name": "Wrist pitch", "angle": 0},
+              {"name": "Wrist yaw", "angle": 0},
+              {"name": "Gripper", "percent": 40}
+            ],
+            "cartesian_mm": {"x": 300, "y": 60, "z": 180},
+            "column_height_mm": 185,
+            "last_motion_ms": 0,
+            "current_motion": null,
+            "pending_motions": []
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/parameters",
+          "status": 200,
+          "answer": {
+            "baseHeight": 85.765,
+            "leadScrewDistance": 122.429,
+            "armOneLength": 277.458,
+            "armTwoLength": 212.994,
+            "gripperHeight": 237.55,
+            "cameraHeight": 5.201,
+            "movableZDistance": 370,
+            "dcSpeedFactor": 1,
+            "limitTorqueThreshold": 300,
+            "targetVelocitySteps": 1500,
+            "targetAcceleration": 25,
+            "targetTorque": 1000,
+            "servoOneVelocity": 3000,
+            "servoOneAcceleration": 50,
+            "minStepsToFullSpeed1": 1800,
+            "minStepsToFullSpeed2": 900,
+            "gripper": 3,
+            "jointLimits": {
+              "j1": {"min": -171, "max": 178},
+              "j2": {"min": -174, "max": 174},
+              "j3": {"min": -174, "max": 174},
+              "j4": {"min": -91, "max": 87},
+              "j5": {"min": -174, "max": 174}
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"description": "Joint pose", "commands": [{"type": "joints", "j1": 20, "j2": 10, "p": 185, "j3": 5}, {"type": "grip", "percent": 40}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Joint pose"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"description": "Gripper", "commands": [{"type": "grip", "percent": 100}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Gripper"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"description": "Gripper", "commands": [{"type": "grip", "percent": 0}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Gripper"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {
+            "mode": "replace",
+            "description": "Home",
+            "commands": [{"type": "joints", "p": 185, "j1": 0, "j2": 0, "j3": 0, "j4": 0, "j5": 0}, {"type": "grip", "percent": 10}]
+          },
+          "status": 200,
+          "answer": {"motions": 1, "description": "Home"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"mode": "replace", "description": "Move forward", "commands": [{"type": "move", "x": 330, "y": 60, "z": 180}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Move forward"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"mode": "replace", "description": "Move back", "commands": [{"type": "move", "x": 270, "y": 60, "z": 180}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Move back"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"mode": "replace", "description": "Move left", "commands": [{"type": "move", "x": 300, "y": 90, "z": 180}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Move left"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"mode": "replace", "description": "Move right", "commands": [{"type": "move", "x": 300, "y": 30, "z": 180}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Move right"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"mode": "replace", "description": "Move up", "commands": [{"type": "move", "x": 300, "y": 60, "z": 210}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Move up"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"mode": "replace", "description": "Move down", "commands": [{"type": "move", "x": 300, "y": 60, "z": 150}]},
+          "status": 200,
+          "answer": {"motions": 1, "description": "Move down"}
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"commands": [{"type": "joints", "j1": 500}]},
+          "status": 400,
+          "answer": {"error": "Joint angle is out of range"}
+        },
+        {"method": "POST", "path": "/move", "body": {"commands": [{"type": "jump"}]}, "status": 400, "answer": {"error": "Unsupported command type"}},
+        {"method": "GET", "path": "/nothing", "status": 404, "answer": {"error": "Endpoint not found; see /swagger"}}
+      ]
+    },
+    {
+      "given": "moving",
+      "exchanges": [
+        {
+          "method": "GET",
+          "path": "/position",
+          "status": 200,
+          "answer": {
+            "motors": [
+              {"name": "Base", "angle": 20},
+              {"name": "Arm", "angle": 10},
+              {"name": "Wrist roll", "angle": 5},
+              {"name": "Wrist pitch", "angle": 0},
+              {"name": "Wrist yaw", "angle": 0},
+              {"name": "Gripper", "percent": 40}
+            ],
+            "cartesian_mm": {"x": 300, "y": 60, "z": 180},
+            "column_height_mm": 185,
+            "last_motion_ms": 19320,
+            "current_motion": {"description": "", "command": {"type": "joints", "speedPercentage": 65, "j1": 90, "j2": 90, "p": 300}, "remaining_commands": []},
+            "pending_motions": []
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/parameters",
+          "body": {"gripperHeight": 240},
+          "status": 409,
+          "answer": {"error": "Robot must be idle with no queued motions"}
+        },
+        {"method": "POST", "path": "/stop", "status": 200, "answer": {"message": "Stopped; POST /release allows moving again"}}
+      ]
+    },
+    {
+      "given": "stopped",
+      "exchanges": [
+        {
+          "method": "GET",
+          "path": "/status",
+          "status": 200,
+          "answer": {
+            "errors": [],
+            "status": "Ready",
+            "ip": "192.0.2.2",
+            "servo_motors": 6,
+            "dc_motor": true,
+            "stopped": true,
+            "release_needed": true,
+            "color": {"r": 255, "g": 0, "b": 0, "mode": "solid"},
+            "vision_ip": "192.0.2.3"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"commands": [{"type": "joints", "j1": 20}]},
+          "status": 409,
+          "answer": {"error": "Stopped; POST /release before moving"}
+        },
+        {"method": "POST", "path": "/release", "status": 200, "answer": {"message": "Released"}},
+        {
+          "method": "GET",
+          "path": "/status",
+          "status": 200,
+          "answer": {
+            "errors": [],
+            "status": "Ready",
+            "ip": "192.0.2.2",
+            "servo_motors": 6,
+            "dc_motor": true,
+            "stopped": false,
+            "release_needed": false,
+            "color": {"r": 255, "g": 255, "b": 255, "mode": "solid"},
+            "vision_ip": "192.0.2.3"
+          }
+        }
+      ]
+    },
+    {
+      "given": "waiting after a restart",
+      "exchanges": [
+        {
+          "method": "GET",
+          "path": "/.well-known/luke",
+          "status": 200,
+          "answer": {
+            "type": "luke-robot",
+            "version": 1,
+            "id": "Luke-A1B2C3",
+            "host": "Luke-A1B2C3.local",
+            "ip": "192.168.1.42",
+            "ready": false,
+            "api": "4.1.0",
+            "build": "0123abcd"
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/status",
+          "status": 200,
+          "answer": {
+            "errors": ["Base angle unknown after a restart. Clear the area, then /release: the base turns slowly to its end stop"],
+            "status": "Failed",
+            "ip": "192.0.2.2",
+            "servo_motors": 6,
+            "dc_motor": true,
+            "stopped": true,
+            "release_needed": true,
+            "color": {"r": 255, "g": 0, "b": 0, "mode": "solid"},
+            "vision_ip": "192.0.2.3"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"commands": [{"type": "joints", "j1": 20}]},
+          "status": 409,
+          "answer": {"error": "Stopped; POST /release before moving"}
+        },
+        {"method": "POST", "path": "/release", "status": 200, "answer": {"message": "Released"}}
+      ]
+    },
+    {
+      "given": "column stalled",
+      "exchanges": [
+        {
+          "method": "GET",
+          "path": "/status",
+          "status": 200,
+          "answer": {
+            "errors": ["Column stalled. Remove the obstacle, empty the gripper, then /release: the column is homed again"],
+            "status": "Failed",
+            "ip": "192.0.2.2",
+            "servo_motors": 6,
+            "dc_motor": true,
+            "stopped": false,
+            "release_needed": true,
+            "color": {"r": 255, "g": 0, "b": 0, "mode": "blink"},
+            "vision_ip": "192.0.2.3"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/move",
+          "body": {"mode": "replace", "commands": [{"type": "joints", "p": 200}]},
+          "status": 400,
+          "answer": {"error": "Column stalled"}
+        },
+        {"method": "POST", "path": "/release", "status": 200, "answer": {"message": "Released"}}
+      ]
+    }
+  ]
+}

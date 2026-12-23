@@ -22,4 +22,4 @@ These paths exist only here, all with POST:
 
 It starts with the API 4.0.0, `/fake/reset` goes back to it.
 
-Known differences from the robot: the motor names are those of the description, `/identify_gripper` always finds the three-axis gripper, `/calibrate_gripper` does nothing, and the text after "Malformed JSON" is always `InvalidInput`.
+Known differences from the robot: `/.well-known/luke` is missing, the motor names are those of the description, `/identify_gripper` always finds the three-axis gripper, `/calibrate_gripper` does nothing, and the text after "Malformed JSON" is always `InvalidInput`.

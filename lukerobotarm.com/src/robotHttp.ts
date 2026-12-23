@@ -183,8 +183,9 @@ export function openHttp({ up, down, log, arm }: Events) {
     const ways: [string, Motion?][] = stops(last).map((motion) => ['/move', motion]);
     ways.splice(hasStop === false ? ways.length : 0, 0, ['/stop']);
     for (const end = Date.now() + STOP_MS; Date.now() < end && issued === issuedStops;) {
+      const [path, motion] = ways[0];
       try {
-        log(`📥 ${JSON.stringify(await ask(...ways[0], 'POST'))}`);
+        log(`📥 ${JSON.stringify(await ask(path, motion, 'POST'))}`);
         refusal = '';
         look().catch(() => {});
         return;
