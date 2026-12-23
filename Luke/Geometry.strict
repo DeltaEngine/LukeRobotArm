@@ -1,0 +1,37 @@
+has baseHeight = 85.765
+has leadScrewDistance = 122.429
+has armOneLength = 277.458
+has ArmTwoLength = 212.994
+has gripperHeight = 222.55
+has MovableZDistance = 370
+has DcSpeedFactor = 1
+has targetVelocitySteps = 1500
+has targetAcceleration = 25
+constant Shipped = Geometry(gripperHeight = 222.55)
+constant ThreeAxis = Geometry(gripperHeight = 237.55)
+constant Tilt = 20
+constant tiltCos = Degrees(Tilt).Cos
+constant tiltSin = Degrees(Tilt).Sin
+Height(column Number) Number
+	Geometry.Height(0).IsNearlyEqual(-21.73937)
+	Geometry.Height(370).IsNearlyEqual(325.9469)
+	ThreeAxis.Height(0).IsNearlyEqual(-36.73937)
+	baseHeight + (leadScrewDistance + column) * tiltCos - gripperHeight
+Column(height Number) Number
+	Geometry.Column(Geometry.Height(185)).IsNearlyEqual(185)
+	Geometry.Column(-21.73937).Absolute < 0.0001
+	(height - baseHeight + gripperHeight) / tiltCos - leadScrewDistance
+ArmOne(column Number) Number
+	Geometry.ArmOne(0).IsNearlyEqual(235.5848)
+	Geometry.ArmOne(370).IsNearlyEqual(109.0374)
+	armOneLength - (leadScrewDistance + column) * tiltSin
+ServoOneVelocity Number
+	Geometry.ServoOneVelocity is 3000
+	2 * targetVelocitySteps
+ServoOneAcceleration Number
+	Geometry.ServoOneAcceleration is 50
+	2 * targetAcceleration
+MinStepsToFullSpeed(velocity Number, acceleration Number) Number
+	Geometry.MinStepsToFullSpeed(3000, 50) is 1800
+	Geometry.MinStepsToFullSpeed(1500, 25) is 900
+	(velocity * velocity / (100 * acceleration)).Floor

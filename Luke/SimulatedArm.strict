@@ -1,0 +1,118 @@
+has limits Limits = Limits.Firmware
+has drive = Drive.Standing
+has queue = MotionQueue.Empty
+has origin = Vector3.Zero
+has isPositive = true
+has now = 0
+has issued = 0
+has started = -1
+has settled = 0
+has progressed = 0
+has closest = 0
+has failure = ""
+constant settleSeconds = 0.15
+constant stallSeconds = 2.5
+constant progressDistance = 0.25
+constant Ready = SimulatedArm(now = 0)
+constant away = Vector3(-200, 200, 200)
+constant Reaching = Motion(List(Command) + Command.Move(away), "Reach")
+constant Lifting = Motion(List(Command) + Command.Trajectory(away, 250), "Lift")
+constant near = Vector3(140, 300, 170)
+constant Nudging = Motion(List(Command) + Command.Trajectory(near, 180), "Nudge")
+constant Lowering = Motion(List(Command) + Command.Trajectory(Vector3(300, 0, 20), 60), "Low")
+constant bent = Joints(30, 60, 185)
+constant Bending = SimulatedArm(Ready, drive = Drive(Drive.Standing, joints = bent, targets = bent))
+constant blocking = SimulatedArm(Ready, drive = Drive(Drive.Standing, blocked = 0))
+constant failing = blocking.Submit(Reaching).After(6)
+Current Planner
+	Ready.Current.joints is Joints.Home
+	Planner(limits, drive.joints, isPositive)
+Submit(motion) SimulatedArm
+	Ready.Submit(Reaching).queue.motions.Length is 1
+	Ready.Submit(Reaching).Submit(Reaching).queue.motions.Length is 2
+	Ready.Submit(Lifting) is Error(Planner.Outside)
+	Bending.Submit(Reaching).Submit(Motion(Lifting, mode = "replace")).queue.motions.First.description is "Lift"
+	Ready.Submit(Motion(Reaching, mode = "resume")) is Error("Resume requires a failed motion and no new commands")
+	failing.Submit(Reaching) is Error("Reach failed: move command stalled before reaching target; use replace to retry")
+	if motion.mode is Motion.ResumeText
+		return Resumed(motion)
+	isReplacing = motion.mode is Motion.ReplaceText
+	if isReplacing is false and queue.isFailed
+		return Error(failure + "; use replace to retry")
+	planned = Current.All((isReplacing then List(Command) else queue.Remaining) + motion.commands)
+	if planned is Error
+		return planned
+	cleared = isReplacing then Stopped else value
+	SimulatedArm(cleared, queue = cleared.queue.Push(motion, now), issued = now)
+Resumed(motion) SimulatedArm
+	failing.Resumed(Motion(List(Command))).queue.isFailed is false
+	if queue.isFailed is false or motion.commands.Length > 0
+		return Error("Resume requires a failed motion and no new commands")
+	SimulatedArm(value, queue = MotionQueue(queue, isFailed = false), started = -1, failure = "")
+Stopped SimulatedArm
+	Ready.Submit(Reaching).After(0.2).Stopped.queue.IsEmpty
+	Ready.Submit(Reaching).After(0.2).Stopped.After(3).IsResting
+	held = Drive(drive, targets = drive.joints)
+	SimulatedArm(value, drive = held, queue = MotionQueue.Empty, issued = now, started = -1, failure = "")
+IsResting Boolean
+	Ready.IsResting and Ready.Submit(Reaching).IsResting is false
+	queue.IsEmpty and drive.speeds is Drive.Still
+After(seconds Number) SimulatedArm
+	Ready.After(1).now.IsNearlyEqual(1)
+	Ready.Submit(Reaching).After(5).IsResting
+	Ready.Submit(Reaching).After(5).Hand.DistanceTo(away) < 0.01
+	Bending.Submit(Nudging).After(2).Hand.DistanceTo(near) < 0.01
+	failing.failure is "Reach failed: move command stalled before reaching target"
+	mutable arm = value
+	for (seconds / Axis.Tick).Round
+		arm = arm.Step
+	arm
+Hand Vector3
+	Ready.Hand is Kinematics.Stretched
+	Current.Position
+Step SimulatedArm
+	Ready.Step.now is Axis.Tick
+	moved = SimulatedArm(value, drive = drive.Step, now = now + Axis.Tick)
+	if queue.IsEmpty or queue.isFailed
+		return moved
+	next = moved.Begun.Led
+	next is Error then moved.Failed(next.Name) else next.Judged
+Begun SimulatedArm
+	Ready.Submit(Reaching).Begun.started is 0
+	Ready.Submit(Lowering).Begun is Error("Trajectory start unknown or clearance_z below current z")
+	if started >= 0
+		return value
+	if queue.Active.type is Command.TrajectoryText and queue.Active.clearance < Hand.Z
+		return Error("Trajectory start unknown or clearance_z below current z")
+	SimulatedArm(value, origin = Hand, started = now, settled = 0, progressed = now, closest = 1 / 0)
+Part Number
+	Ready.Submit(Reaching).Begun.Part is 1
+	Bending.Submit(Lifting).Begun.Part is 0
+	command = queue.Active
+	command.type is Command.TrajectoryText then ((now - started) / Trajectory(origin, command).Seconds).Clamp else 1
+Led SimulatedArm
+	Ready.Submit(Reaching).Begun.Led.drive.targets.arm > 0
+	command = queue.Active
+	point = command.type is Command.TrajectoryText then Command.Move(Trajectory(origin, command).Point(Part)) else command
+	planned = Planner(limits, drive.targets, isPositive).After(Command(point, speed = command.speed))
+	if planned is Error
+		return planned
+	SimulatedArm(value, drive = drive.Toward(planned.joints, command.speed), isPositive = planned.isPositive)
+Judged SimulatedArm
+	Ready.Submit(Reaching).Begun.Led.Judged.settled is 0
+	if Part >= 1 and drive.IsReached
+		waited = settled + Axis.Tick
+		next = SimulatedArm(value, settled = waited)
+		return waited < settleSeconds then next else SimulatedArm(next, queue = queue.Next, started = -1)
+	distance = drive.Distance
+	if Part < 1 or distance + progressDistance < closest
+		return SimulatedArm(value, settled = 0, progressed = now, closest = distance)
+	if now - progressed <= stallSeconds
+		return SimulatedArm(value, settled = 0)
+	Failed(queue.Active.type + " command stalled before reaching target")
+Failed(reason Text) SimulatedArm
+	Ready.Submit(Reaching).Failed("Broken").failure is "Reach failed: Broken"
+	Ready.Submit(Motion(Reaching.commands)).Failed("Broken").failure is "move failed: Broken"
+	description = queue.motions.First.description
+	named = description is "" then queue.Active.type else description
+	SimulatedArm(Stopped, queue = MotionQueue(queue, isFailed = true), failure = named + " failed: " + reason)

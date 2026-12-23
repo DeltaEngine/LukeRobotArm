@@ -1,0 +1,47 @@
+has type Text
+has target = Vector3.Zero
+has clearance = 80
+has speed = 65
+has percent = 0
+has torque = 45
+has joints = Joints.Home
+has given Numbers
+constant MoveText = "move"
+constant TrajectoryText = "trajectory"
+constant JointsText = "joints"
+constant GripText = "grip"
+constant JointNames = ("j1", "j2", "p", "j3", "j4", "j5")
+constant sampleMove = Command.Move(Vector3(300, 200, 10))
+Move(point Vector3) Command
+	Command.Move(Vector3(1, 2, 3)).speed is 65
+	Command(MoveText, target = point)
+Trajectory(point Vector3, height Number) Command
+	Command.Trajectory(Vector3(1, 2, 3), 90).clearance is 90
+	Command(TrajectoryText, target = point, clearance = height)
+Turn(pose Joints, indices Numbers) Command
+	Command.Turn(Joints.Home, 2).type is JointsText
+	Command(JointsText, joints = pose, given = indices)
+Grip(opening Number) Command
+	Command.Grip(40).percent is 40 and Command.Grip(40).torque is 45
+	Command(GripText, percent = opening)
+IsCartesian Boolean
+	sampleMove.IsCartesian and Command.Trajectory(Vector3.Zero, 80).IsCartesian and Command.Grip(1).IsCartesian is false
+	type is MoveText or type is TrajectoryText
+Written JsonWriter
+	sampleMove.Written.text is "{\"type\":\"move\",\"speedPercentage\":65,\"x\":300,\"y\":200,\"z\":10}"
+	Command.Trajectory(Vector3(1, 2, 3), 90).Written.text.EndsWith(",\"clearance_z\":90}")
+	Command.Grip(40).Written.text is "{\"type\":\"grip\",\"speedPercentage\":65,\"percent\":40,\"torque\":45}"
+	Command.Turn(Joints(1, 2, 3), (0, 2)).Written.text.EndsWith("65,\"j1\":1,\"p\":3}")
+	start = JsonWriter.Object.With("type", type).With("speedPercentage", speed)
+	if type is GripText
+		return start.With("percent", percent).With("torque", torque)
+	if type is JointsText
+		return Angles(start)
+	placed = start.With("x", target.X).With("y", target.Y).With("z", target.Z)
+	type is TrajectoryText then placed.With("clearance_z", clearance) else placed
+Angles(start JsonWriter) JsonWriter
+	Command.Grip(1).Angles(JsonWriter.Object).text is "{}"
+	mutable written = start
+	for given
+		written = written.With(JointNames(value), joints.Numbers(value))
+	written

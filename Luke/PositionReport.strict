@@ -1,0 +1,28 @@
+has arm = SimulatedArm.Ready
+constant nameField = "name"
+constant motors = ("Base", "Arm", "Wrist roll", "Wrist pitch", "Wrist yaw")
+constant motorIndices = (0, 1, 3, 4, 5)
+constant Resting = PositionReport(SimulatedArm.Ready)
+constant Busy = PositionReport(SimulatedArm.Ready.Submit(SimulatedArm.Reaching).Submit(SimulatedArm.Reaching))
+Written JsonWriter
+	Json(Resting.Written.text)("column_height_mm") to Number is 185
+	Resting.Written.text.EndsWith("\"last_motion_ms\":0,\"current_motion\":null,\"pending_motions\":[]}")
+	Busy.Written.text.IndexOf("\"current_motion\":{\"description\":\"Reach\",\"command\":{\"type\":\"move\"") > 0
+	Busy.Written.text.IndexOf("\"pending_motions\":[{\"description\":\"Reach\"") > 0
+	placed = JsonWriter.Object.With("motors", Motors).With("cartesian_mm", Hand)
+	timed = placed.With("column_height_mm", arm.drive.joints.column).With("last_motion_ms", (arm.issued * 1000).Round)
+	named = arm.queue.IsEmpty then timed.Added("\"current_motion\":null") else timed.With(
+		"current_motion", arm.queue.Current)
+	named.With("pending_motions", arm.queue.Pending)
+Motors JsonWriter
+	Resting.Motors.text.StartsWith("[{\"name\":\"Base\",\"angle\":0},{\"name\":\"Arm\",\"angle\":0}")
+	Resting.Motors.text.EndsWith("{\"name\":\"Gripper\",\"percent\":10}]")
+	mutable list = JsonWriter.Array
+	for motors
+		angle = arm.drive.joints.Numbers(motorIndices(index))
+		list = list.With(JsonWriter.Object.With(nameField, value).With("angle", angle))
+	list.With(JsonWriter.Object.With(nameField, "Gripper").With("percent", arm.drive.joints.grip))
+Hand JsonWriter
+	Resting.Hand.text.StartsWith("{\"x\":385.30")
+	hand = arm.Hand
+	JsonWriter.Object.With("x", hand.X).With("y", hand.Y).With("z", hand.Z)

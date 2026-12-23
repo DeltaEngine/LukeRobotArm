@@ -1,0 +1,100 @@
+has lines Texts
+constant recorded = "Luke/Reference/Reference.csv"
+constant arms = Kinematics(Geometry.Shipped)
+constant Sample = Reference(("Forward,0,0,185,385.305023,0,152.103775", "Progress,0.5,0.75", "Limit,1,183,1"))
+constant mismatch = 1000
+constant NoClearance = -1000
+constant solveKind = "Solve"
+constant anglesKind = "Angles"
+constant halfTurn = 180
+constant kinds = ("Forward", solveKind, anglesKind, "Nearest", "Progress", "Curve", "Duration", "Limit", "Accept", "Follow")
+Run slow
+	reference = Reference(File(recorded).ReadLines)
+	for kinds
+		logger.Log(value + ": " + reference.Count(value) + " values, largest difference " + reference.Largest(value))
+	logger.Log("Refused by the planner: " + reference.Stricter)
+Measure(kind Text) Number slow
+	Sample.Measure("Forward") < 0.0001 and Sample.Measure("Nearest") < 0.0001
+	Sample.Measure("Solve") < 0.0001
+	Sample.Measure("Progress") < 0.000001 and Sample.Measure("Curve") < 0.0003
+	Sample.Measure("Duration") is 0 and Sample.Measure("Limit") is 0
+	Sample.Measure("Accept") < 0.0001
+	Sample.Measure("Follow") < 0.0001
+	Reference(File(recorded).ReadLines).Largest(kind)
+Count(kind Text) Number
+	Sample.Count("Forward") is 1
+	Rows(Source(kind)).Length
+Source(kind Text) Text
+	Sample.Source("Angles") is "Solve" and Sample.Source("Limit") is "Limit"
+	kind is anglesKind then solveKind else kind
+Rows(kind Text) List(Numbers)
+	Sample.Rows("Progress").First is (0.5, 0.75)
+	for lines
+		if value.StartsWith(kind + ",")
+			value.Substring(kind.Length + 1, value.Length - kind.Length - 1).Split(",") to Numbers
+Largest(kind Text) Number
+	Sample.Largest("Forward") < 0.0001 and Sample.Largest("Progress") is 0.25
+	Sample.Largest("Limit") is mismatch
+	mutable largest = 0
+	for Rows(Source(kind))
+		largest = largest.Maximum(Difference(kind, value))
+	largest
+Difference(kind Text, row Numbers) Number
+	Sample.Difference("Duration", (0, 0, 0, 65, 0, 0, 0, 65, 1000)) is 0
+	if kind is
+		"Forward" then arms.Forward(Pose(row)).DistanceTo(Point(row, 3))
+		solveKind then Solve(row, false)
+		anglesKind then Solve(row, true)
+		"Nearest" then arms.Nearest(Point(row, 0)).DistanceTo(Point(row, 3))
+		"Progress" then (Trajectory.Progress(row(0)) - row(1)).Absolute
+		"Curve" then Path(row).Point(row(7)).DistanceTo(Point(row, 8))
+		"Duration" then (Path(row).Seconds * 1000 - row(8)).Absolute
+		"Limit" then Limit(row)
+		else Accept(row)
+Point(row Numbers, start Number) Vector3
+	Sample.Point((1, 2, 3, 4), 1) is Vector3(2, 3, 4)
+	Vector3(row(start), row(start + 1), row(start + 2))
+Pose(row Numbers) Joints
+	Sample.Pose((1, 2, 3, 4)) is Joints(1, 2, 3)
+	Joints(row(0), row(1), row(2))
+Path(row Numbers) Trajectory
+	Sample.Path((0, 0, 0, 1, 2, 3, 4)).command.speed is 65
+	command = Command.Trajectory(Point(row, 3), row(6))
+	Trajectory(Point(row, 0), row.Length is 9 then Command(command, speed = row(7)) else command)
+Solve(row Numbers, isAngle Boolean) Number
+	Sample.Solve((900, 0, 0, 1, 0, 0, 0, 0), false) is 0
+	Sample.Solve((900, 0, 0, 1, 1, 0, 0, 0), false) is mismatch
+	solved = arms.Solve(Point(row, 0), row(3) is 1)
+	if solved is Error
+		return row(4) is 0 then 0 else mismatch
+	expected = Joints(row(5), row(6), row(7))
+	if row(4) is 0
+		return mismatch
+	isAngle then CompareAngles(solved, expected) else arms.Forward(solved).DistanceTo(arms.Forward(expected))
+CompareAngles(joints, other Joints) Number
+	Sample.CompareAngles(Joints(179, 0, 0), Joints(-180, 0, 0)) is 1
+	base = (joints.base - other.base).Wrap(-halfTurn, halfTurn).Absolute
+	base.Maximum((joints.arm - other.arm).Wrap(-halfTurn, halfTurn).Absolute)
+Limit(row Numbers) Number
+	Sample.Limit((1, 183, 0)) is 0
+	isAccepted = Limits.Firmware.IsValid((0, 1, 3, 4, 5, 6)(row(0) - 1), row(1))
+	(isAccepted then 1 else 0) is row(2) then 0 else mismatch
+Plan(row Numbers) Planner
+	Sample.Plan((0, 90, 185, 900, 0, 60, NoClearance, 1, 0, 0, 0)) is Error(Planner.Outside)
+	command = row(6) is NoClearance then Command.Move(Point(row, 3)) else Command.Trajectory(Point(row, 3), row(6))
+	Planner(Limits.Firmware, Pose(row), row(1) >= 0).After(command)
+Accept(row Numbers) Number
+	Sample.Accept((0, 90, 185, 900, 0, 60, NoClearance, 1, 0, 0, 0)) is 0
+	if IsRefused(row)
+		return 0
+	row(7) is 0 then mismatch else Plan(row).Position.DistanceTo(arms.Forward(Joints(row(8), row(9), row(10))))
+IsRefused(row Numbers) Boolean
+	Sample.IsRefused((0, 90, 185, 900, 0, 60, NoClearance, 1, 0, 0, 0))
+	Plan(row) is Error
+Stricter Number
+	Sample.Stricter is 0
+	mutable refused = 0
+	for Rows("Accept") + Rows("Follow")
+		if value(7) is 1 and IsRefused(value)
+			refused = refused + 1
+	refused

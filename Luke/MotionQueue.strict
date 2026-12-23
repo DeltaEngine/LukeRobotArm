@@ -1,0 +1,64 @@
+has motions List(Motion)
+has issued Numbers
+has finished = 0
+has isFailed = false
+constant descriptionField = "description"
+constant Capacity = 16
+constant Empty = MotionQueue(List(Motion), List(Number))
+constant One = Empty.Push(Motion.Sample, 1.5)
+constant Two = One.Push(Motion(Motion.Sample, description = "Next"), 2)
+IsEmpty Boolean
+	Empty.IsEmpty and One.IsEmpty is false
+	motions.Length is 0
+Push(motion, now Number) MotionQueue
+	Two.motions.Length is 2 and Two.issued is (1.5, 2)
+	Filled(Capacity - 1).Push(Motion.Sample, 0).motions.Length is Capacity
+	Filled(Capacity).Push(Motion.Sample, 0) is Error("Motion queue is full (16 motions)")
+	if motions.Length >= Capacity
+		return Error("Motion queue is full (16 motions)")
+	MotionQueue(value, motions = motions + motion, issued = issued + now)
+Filled(count Number) MotionQueue
+	Empty.Filled(3).motions.Length is 3
+	mutable queue = Empty
+	for count
+		queue = queue.Push(Motion.Sample, index)
+	queue
+Active Command
+	One.Active is Motion.Sample.commands(0)
+	One.Next.Active is Motion.Sample.commands(1)
+	motions.First.commands(finished)
+Next MotionQueue
+	One.Next.finished is 1
+	One.Next.Next is Empty
+	Two.Next.Next.motions.First.description is "Next" and Two.Next.Next.finished is 0
+	if finished + 1 < motions.First.commands.Length
+		return MotionQueue(value, finished = finished + 1)
+	MotionQueue(motions.Slice(1, motions.Length - 1), issued.Slice(1, issued.Length - 1))
+Remaining List(Command)
+	Empty.Remaining.Length is 0
+	Two.Remaining.Length is 4 and Two.Next.Remaining.Length is 3
+	mutable commands = List(Command)
+	for motions
+		commands = commands + value.commands
+	commands.Slice(finished, commands.Length - finished)
+Current JsonWriter
+	One.Current.text.StartsWith("{\"description\":\"Sample\",\"command\":{\"type\":\"grip\"")
+	One.Current.text.EndsWith(",\"speedPercentage\":65,\"x\":300,\"y\":0,\"z\":100}]}")
+	MotionQueue(One, isFailed = true).Current.text.IndexOf("\"state\":\"Failed\"") > 0
+	named = JsonWriter.Object.With(descriptionField, motions.First.description)
+	stated = isFailed then named.With("state", "Failed") else named
+	commands = motions.First.commands
+	rest = commands.Slice(finished + 1, commands.Length - finished - 1)
+	stated.With("command", Active.Written).With("remaining_commands", Motion(rest).CommandList)
+Pending JsonWriter
+	One.Pending.text is "[]"
+	Two.Pending.text.StartsWith("[{\"description\":\"Next\",\"last_motion_ms\":2000,\"commands\":[")
+	mutable list = JsonWriter.Array
+	for motions
+		if index > 0
+			waiting = JsonWriter.Object.With(descriptionField, value.description).With("last_motion_ms", Milliseconds(index))
+			list = list.With(waiting.With("commands", value.CommandList))
+	list
+Milliseconds(index Number) Number
+	One.Milliseconds(0) is 1500
+	(issued(index) * 1000).Round

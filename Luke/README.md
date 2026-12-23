@@ -1,0 +1,37 @@
+# Luke
+
+The robot arm Luke as a [Strict](https://strict-lang.org) package: geometry, limits, kinematics, commands, the motion queue and a simulated arm. It has no network, no clock and no graphics. The app in `LukeControl` is built on it.
+
+The rules are those of the firmware "Luke Robot v3", r161. Its files are named below without a folder.
+
+| Type | What it holds | Firmware |
+| --- | --- | --- |
+| `Geometry` | all lengths and speeds, the only place for them | constants.h:50-65 |
+| `ServoRange`, `Limits` | allowed angles, column 0 to 370 mm, gripper 0 to 100 % | servo.cpp:32-48, constants.h:74, Luke.cpp:337-346 |
+| `Kinematics` | joints to position, position to joints, nearest reachable point | kinematics.cpp:13-76 |
+| `Trajectory` | path with clearance height, soft start and stop, duration | motion.h:144-161, motion.cpp:606-608 |
+| `Command`, `CommandReader`, `Motion` | the JSON of `/motion`, same error texts | WebServer.cpp:25-237 |
+| `Planner` | checks a motion before it starts, 64 points of each path | motion.cpp:180-300 |
+| `MotionQueue` | 16 motions of 16 commands | motion.h:164-227 |
+| `Axis`, `Drive`, `SimulatedArm` | the arm in steps of 25 ms, reached, settled, stalled | motion.cpp:455-515, 594-684 |
+| `PositionReport` | the JSON of `/position` | motion.cpp:749-852 |
+
+Joints: `base`, `arm`, `roll`, `pitch` and `yaw` in degrees (j1 to j5), `column` in millimetres (p), `grip` in percent.
+
+## What is assumed
+
+- The geometry is the default of the firmware. For the three-axis gripper use `Geometry.ThreeAxis`.
+- The limits are those of an arm that is not calibrated. A real arm stores its own, narrower ones: pass them to `Limits`.
+- The column speeds up with 600 mm/s², that is a guess. The firmware controls it by its measured position.
+- The base servo turns twice as fast as the base (motion.cpp:306-323), so the base is as fast as the arm.
+
+## Out of reach
+
+`Planner` refuses every position out of reach before the arm moves, for both sides of the elbow, and every point of a path.
+
+## Tests
+
+    strict test Luke
+    strict Luke/Reference.strict
+
+The second line compares the package with values recorded from the firmware's own code in `Reference/Reference.csv` and prints the largest difference of each kind. `Reference/Build.sh` records them again.

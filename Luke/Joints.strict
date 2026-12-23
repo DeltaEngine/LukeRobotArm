@@ -1,0 +1,26 @@
+has base = 0
+has arm = 0
+has column = 0
+has roll = 0
+has pitch = 0
+has yaw = 0
+has grip = 10
+constant Home = Joints(column = 185)
+constant Count = 7
+constant Sample = Joints(1, 2, 3, 4, 5, 6, 7)
+Numbers Numbers
+	Sample.Numbers is (1, 2, 3, 4, 5, 6, 7)
+	(base, arm, column, roll, pitch, yaw, grip)
+With(index Number, amount Number) Joints
+	Sample.With(0, 9).base is 9 and Sample.With(1, 9).arm is 9
+	Sample.With(2, 9).column is 9 and Sample.With(6, 9).grip is 9
+	Sample.With(4, 9) is Joints(1, 2, 3, 4, 9, 6, 7)
+	numbers = Numbers
+	Of(numbers.Slice(0, index) + amount + numbers.Slice(index + 1, Count - index - 1))
+Of(numbers Numbers) Joints
+	Joints.Of((1, 2, 3, 4, 5, 6, 7)) is Sample
+	Joints.Of((1, 2)) is Error("JointsNeedSevenNumbers: 2")
+	if numbers.Length is not Count
+		return Error("JointsNeedSevenNumbers: " + numbers.Length)
+	arms = Joints(numbers(0), numbers(1), numbers(2))
+	Joints(arms, roll = numbers(3), pitch = numbers(4), yaw = numbers(5), grip = numbers(6))

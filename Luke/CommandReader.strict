@@ -1,0 +1,89 @@
+has json
+constant TypeField = "type"
+constant clearanceField = "clearance_z"
+constant Unsupported = "Unsupported field: "
+constant usualTorque = 45
+constant cartesianFields = (TypeField, "x", "y", "z", clearanceField, "speedPercentage")
+constant jointFields = (TypeField, "j1", "j2", "j3", "j4", "j5", "p", "speedPercentage")
+constant gripFields = (TypeField, "percent", "torque", "speedPercentage")
+constant trajectory = Command(Command.Trajectory(Vector3(300, 200, 10), 90), speed = 20)
+constant sampleTurn = Command.Turn(Joints(1, 0, 3, 0, 5), (0, 2, 4))
+Read Command
+	CommandReader(Json(trajectory.Written.text)).Read is trajectory
+	CommandReader(Json(Command.Move(Vector3.One).Written.text)).Read is Command.Move(Vector3.One)
+	CommandReader(Json(sampleTurn.Written.text)).Read.Written.text is sampleTurn.Written.text
+	CommandReader(Json("{\"type\":\"grip\",\"percent\":7}")).Read is Command.Grip(7)
+	CommandReader(Json("{\"type\":\"dance\"}")).Read is Error("type must be move, trajectory, joints, or grip")
+	CommandReader(Json("{\"x\":1}")).Read is Error("Each command requires type")
+	if IsText(TypeField) is false
+		return Error("Each command requires type")
+	read = Parse(json(TypeField) to Text)
+	Command(read, speed = Percentage("speedPercentage", read.speed))
+Parse(type Text) Command
+	CommandReader(Json("{\"j9\":1}")).Parse("joints") is Error("Unsupported field: j9")
+	if type is Command.GripText
+		return Grip
+	if type is Command.JointsText
+		return Turn
+	if type is Command.MoveText or type is Command.TrajectoryText
+		return Cartesian(type)
+	Error("type must be move, trajectory, joints, or grip")
+Cartesian(type Text) Command
+	CommandReader(Json("{\"x\":1,\"y\":2}")).Cartesian("move") is Error("z must be a finite number")
+	CommandReader(Json("{\"x\":1,\"y\":2,\"z\":3}")).Cartesian("move").target is Vector3(1, 2, 3)
+	CommandReader(Json("{\"x\":1,\"y\":2,\"z\":3,\"clearance_z\":3}")).Cartesian("move") is Error
+	CommandReader(Json("{\"x\":1,\"y\":2,\"z\":3}")).Cartesian("trajectory") is Error
+	unknown = Unknown(cartesianFields)
+	if unknown is not ""
+		return Error(Unsupported + unknown)
+	point = Vector3(Finite("x"), Finite("y"), Finite("z"))
+	if type is Command.TrajectoryText
+		return Command.Trajectory(point, Finite(clearanceField))
+	Has(clearanceField) then Error("clearance_z applies only to trajectory") else Command.Move(point)
+Turn Command
+	CommandReader(Json("{\"p\":\"up\"}")).Turn is Error("p must be a finite number")
+	CommandReader(Json("{\"p\":12}")).Turn.joints.column is 12
+	unknown = Unknown(jointFields)
+	if unknown is not ""
+		return Error(Unsupported + unknown)
+	mutable joints = Joints(column = 0)
+	mutable given = List(Number)
+	for Command.JointNames
+		if Has(value)
+			joints = joints.With(index, Finite(value))
+			given = given + index
+	Command.Turn(joints, given)
+Grip Command
+	CommandReader(Json("{\"percent\":101}")).Grip is Error("percent must be 0 (closed) to 100 (open)")
+	CommandReader(Json("{\"percent\":1,\"torque\":0}")).Grip is Error("torque must be 1..100 percent")
+	unknown = Unknown(gripFields)
+	if unknown is not ""
+		return Error(Unsupported + unknown)
+	percent = Finite("percent")
+	if percent < 0 or percent > 100
+		return Error("percent must be 0 (closed) to 100 (open)")
+	Command(Command.Grip(percent), torque = Percentage("torque", usualTorque))
+Percentage(name Text, fallback Number) Number
+	CommandReader(Json("{}")).Percentage("torque", 45) is 45
+	CommandReader(Json("{\"torque\":100}")).Percentage("torque", 45) is 100
+	amount = Has(name) then Finite(name) else fallback
+	amount < 1 or amount > 100 then Error(name + " must be 1..100 percent") else amount
+Finite(name Text) Number
+	CommandReader(Json("{\"x\":-2.5e1}")).Finite("x") is -25
+	CommandReader(Json("{\"x\":\"5\"}")).Finite("x") is Error("x must be a finite number")
+	CommandReader(Json("{\"x\":true}")).Finite("x") is Error("x must be a finite number")
+	amount = json(name).text.Trim to Number
+	amount is Error or IsText(name) then Error(name + " must be a finite number") else amount
+IsText(name Text) Boolean
+	CommandReader(Json("{\"x\":\"5\"}")).IsText("x") and CommandReader(Json("{\"x\":5}")).IsText("x") is false
+	json(name).text.Trim.StartsWith("\"")
+Has(name Text) Boolean
+	CommandReader(Json("{\"x\":5}")).Has("x") and CommandReader(Json("{\"x\":5}")).Has("y") is false
+	json(name).text is not ""
+Unknown(names Texts) Text
+	CommandReader(Json("{\"type\":1,\"what\":2}")).Unknown(gripFields) is "what"
+	CommandReader(Json("{\"type\":1}")).Unknown(gripFields) is ""
+	for json.Keys
+		if value is not in names
+			return value
+	""

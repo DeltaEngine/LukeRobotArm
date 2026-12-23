@@ -1,0 +1,67 @@
+has geometry = Geometry.Shipped
+has joints = Joints.Home
+has targets = Joints.Home
+has speeds = Drive.Still
+has percentage = 65
+has blocked = -1
+constant Still = (0, 0, 0, 0, 0, 0, 0)
+constant columnSpeed = 144.9
+constant columnAcceleration = 600
+constant accelerationUnit = 100
+constant gripSteps = 40.76
+constant servoReach = 1.7578125
+constant columnReach = 1
+constant Standing = Drive(percentage = 65)
+constant Going = Standing.Toward(Joints(90, 0, 285), 100)
+Toward(pose Joints, speed Number) Drive
+	Going.targets.base is 90 and Going.percentage is 100
+	Drive(value, targets = pose, percentage = speed)
+Step Drive
+	Standing.Step.joints is Joints.Home
+	Going.Step.joints.base > 0 and Going.Step.joints.column > 185 and Going.Step.joints.arm is 0
+	Drive(Going, blocked = 0).Step.joints.base is 0
+	mutable positions = List(Number)
+	mutable moving = List(Number)
+	for joints.Numbers
+		next = index is blocked then Axis(value, 0) else Axis(value, speeds(index)).Step(
+			targets.Numbers(index), Fastest(index), Acceleration(index))
+		positions = positions + next.position
+		moving = moving + next.speed
+	Drive(value, joints = Joints.Of(positions), speeds = moving)
+Fastest(index Number) Number
+	Going.Fastest(0).IsNearlyEqual(131.8359) and Standing.Fastest(1).IsNearlyEqual(85.69336)
+	Going.Fastest(2) is 144.9 and Going.Fastest(6).IsNearlyEqual(36.80079)
+	share = percentage / 100
+	if index is Limits.ColumnIndex
+		return (columnSpeed * geometry.DcSpeedFactor * share).Maximum(0.1)
+	geometry.targetVelocitySteps * share / Steps(index)
+Acceleration(index Number) Number
+	Going.Acceleration(1).IsNearlyEqual(219.7266) and Going.Acceleration(2) is columnAcceleration
+	index is Limits.ColumnIndex then columnAcceleration else (
+		geometry.targetAcceleration * accelerationUnit / Steps(index))
+Steps(index Number) Number
+	Going.Steps(6) is gripSteps and Going.Steps(0) is ServoRange.StepsPerDegree
+	index is Limits.GripIndex then gripSteps else ServoRange.StepsPerDegree
+Distance Number
+	Standing.Distance is 0 and Going.Distance is 190
+	mutable distance = 0
+	for joints.Numbers
+		distance = distance + (targets.Numbers(index) - value).Absolute
+	distance
+IsReached Boolean
+	Standing.IsReached and Going.IsReached is false
+	Drive(Standing, joints = Joints(1.7, 1.7, 185.9)).IsReached
+	Drive(Standing, joints = Joints(1.8, 0, 185)).IsReached is false
+	Drive(Standing, speeds = (1, 0, 0, 0, 0, 0, 0)).IsReached is false
+	for joints.Numbers
+		reach = index is Limits.ColumnIndex then columnReach else index is Limits.GripIndex then 0.5 else servoReach
+		if (targets.Numbers(index) - value).Absolute > reach or speeds(index) is not 0 and index is not Limits.ColumnIndex
+			return false
+	true
+Settled(ticks Number) Drive
+	Going.Settled(80).joints is Joints(90, 0, 285) and Going.Settled(80).speeds is Still
+	Going.Settled(8).IsReached is false
+	mutable drive = value
+	for ticks
+		drive = drive.Step
+	drive

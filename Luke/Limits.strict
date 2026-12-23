@@ -1,0 +1,41 @@
+has geometry = Geometry.Shipped
+has base = ServoRange.Base
+has arm = ServoRange.Uncalibrated
+has roll = ServoRange.Uncalibrated
+has pitch = ServoRange.Pitch
+has yaw = ServoRange.Uncalibrated
+constant Firmware = Limits(Geometry.Shipped)
+constant Names = ("Base", "Arm", "Column", "Wrist roll", "Wrist pitch", "Wrist yaw", "Gripper")
+constant ColumnIndex = 2
+constant GripIndex = 6
+Range(index Number) ServoRange
+	Firmware.Range(0).center is 2098 and Firmware.Range(4).center is 1020
+	Firmware.Range(1) is ServoRange.Uncalibrated and Firmware.Range(3) is Firmware.Range(5)
+	if index is
+		0 then base
+		1 then arm
+		3 then roll
+		4 then pitch
+		else yaw
+IsValid(index Number, amount Number) Boolean
+	Firmware.IsValid(0, 182) and Firmware.IsValid(0, 183) is false
+	Firmware.IsValid(2, 0) and Firmware.IsValid(2, 370) and Firmware.IsValid(2, -1) is false and Firmware.IsValid(2, 371) is false
+	Firmware.IsValid(6, 100) and Firmware.IsValid(6, 101) is false and Firmware.IsValid(6, -1) is false
+	Firmware.IsValid(1, 0 / 0) is false
+	amount >= Lowest(index) and amount <= Highest(index)
+Lowest(index Number) Number
+	Firmware.Lowest(2) is 0 and Firmware.Lowest(6) is 0
+	Firmware.Lowest(0) is -175.60546875
+	index is ColumnIndex or index is GripIndex then 0 else Range(index).Lowest
+Highest(index Number) Number
+	Firmware.Highest(2) is 370 and Firmware.Highest(6) is 100
+	Firmware.Highest(4) is 87.890625
+	index is ColumnIndex then geometry.MovableZDistance else index is GripIndex then 100 else Range(index).Highest
+FindExceeded(joints) Text
+	Firmware.FindExceeded(Joints.Home) is ""
+	Firmware.FindExceeded(Joints(arm = 200)) is "Arm"
+	Firmware.FindExceeded(Joints(column = 400)) is "Column"
+	for joints.Numbers
+		if IsValid(index, value) is false
+			return Names(index)
+	""

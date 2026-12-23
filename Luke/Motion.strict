@@ -1,0 +1,60 @@
+has commands List(Command)
+has description = ""
+has mode = "queue"
+constant QueueText = "queue"
+constant ReplaceText = "replace"
+constant ResumeText = "resume"
+constant modes = (QueueText, ReplaceText, "wait", ResumeText)
+constant MostCommands = 16
+constant longestDescription = 96
+constant Sample = Motion((Command.Grip(40), Command.Move(Vector3(300, 0, 100))), "Sample")
+constant descriptionField = "description"
+constant modeField = "mode"
+constant commandsField = "commands"
+constant fields = (descriptionField, modeField, commandsField)
+Written JsonWriter
+	Sample.Written.text.StartsWith("{\"description\":\"Sample\",\"mode\":\"queue\",\"commands\":[{\"type\":\"grip\",")
+	JsonWriter.Object.With(descriptionField, description).With(modeField, mode).With(commandsField, CommandList)
+CommandList JsonWriter
+	Motion(List(Command)).CommandList.text is "[]"
+	mutable list = JsonWriter.Array
+	for commands
+		list = list.With(value.Written)
+	list
+Read(text Text) Motion
+	Motion.Read(Sample.Written.text) is Sample
+	Motion.Read("[1") is Error("Expected JSON object")
+	Motion.Read("{\"mode\":\"fast\"}") is Error("mode must be queue, replace, wait, or resume")
+	Motion.Read("{\"mode\":\"resume\"}").commands.Length is 0
+	Motion.Read("{\"mode\":\"resume\",\"commands\":[]}") is Error
+	Motion.Read("{\"speed\":1}") is Error("Unsupported field: speed")
+	json = Json(text)
+	unknown = CommandReader(json).Unknown(fields)
+	if json.IsWhole is false or text.Trim.StartsWith("{") is false
+		return Error("Expected JSON object")
+	if unknown is not ""
+		return Error(CommandReader.Unsupported + unknown)
+	selected = CommandReader(json).Has(modeField) then json(modeField) to Text else QueueText
+	selected is in modes then Motion(ReadCommands(json, selected), ReadDescription(json), selected) else Error(
+		"mode must be queue, replace, wait, or resume")
+ReadDescription(json) Text
+	Motion.ReadDescription(Json("{\"description\":\"Pick\"}")) is "Pick"
+	Motion.ReadDescription(Json("{}")) is ""
+	Motion.ReadDescription(Json("{\"description\":5}")) is Error
+	read = CommandReader(json)
+	text = json(descriptionField) to Text
+	isOther = read.Has(descriptionField) and read.IsText(descriptionField) is false
+	isOther or text.Bytes.Length > longestDescription then Error(
+		"description must be a string of at most 96 bytes") else text
+ReadCommands(json, selected Text) List(Command)
+	Motion.ReadCommands(Json("{\"commands\":[]}"), "queue").Length is 0
+	Motion.ReadCommands(Json("{\"commands\":5}"), "queue") is Error("commands must be an array")
+	list = json(commandsField)
+	if selected is ResumeText
+		return list.text is "" then List(Command) else Error("Resume continues saved commands; omit commands")
+	if list.text.Trim.StartsWith("[") is false
+		return Error("commands must be an array")
+	if list.Elements.Length > MostCommands
+		return Error("Maximum 16 commands per motion")
+	for list.Elements
+		CommandReader(value).Read

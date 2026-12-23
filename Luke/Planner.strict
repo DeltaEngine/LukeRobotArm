@@ -1,0 +1,90 @@
+has limits
+has joints
+has isPositive = true
+constant Ready = Planner(Limits.Firmware, Joints.Home)
+constant Folded = Planner(Limits.Firmware, Joints(0, -90, 185), false)
+constant narrow = Limits(Limits.Firmware, arm = ServoRange.Uncalibrated.Calibrated(1000))
+constant pathSamples = 64
+constant Outside = "Position or trajectory path outside workspace or calibrated joint limits"
+constant above = Vector3(300, 100, 100)
+After(command) Planner
+	Ready.After(Command.Grip(40)).joints.grip is 40
+	Ready.After(Command(Command.Grip(40), speed = 0)) is Error("speedPercentage must be 1..100 percent")
+	Ready.After(Command.Grip(101)) is Error("percent must be 0 (closed) to 100 (open)")
+	Ready.After(Command.Trajectory(above, 80)) is Error("clearance_z must be at least target z")
+	Ready.After(Command.Trajectory(above, 150)).joints.arm > 0
+	if command.speed < 1 or command.speed > 100
+		return Error("speedPercentage must be 1..100 percent")
+	if command.type is Command.GripText
+		return Grip(command)
+	if command.type is Command.JointsText
+		return Turn(command)
+	command.type is Command.TrajectoryText then Follow(command) else Reach(command.target)
+Grip(command) Planner
+	Ready.Grip(Command(Command.Grip(4), torque = 0)) is Error("torque must be 1..100 percent")
+	if command.torque < 1 or command.torque > 100
+		return Error("torque must be 1..100 percent")
+	valid = limits.IsValid(Limits.GripIndex, command.percent)
+	valid then Planner(value, joints = joints.With(Limits.GripIndex, command.percent)) else Error(
+		"percent must be 0 (closed) to 100 (open)")
+Turn(command) Planner
+	Ready.Turn(Command.Turn(Joints(10, -20, 30), (0, 1))).joints is Joints(10, -20, 185)
+	Ready.Turn(Command.Turn(Joints(10, -20, 30), 1)).isPositive is false
+	Ready.Turn(Command.Turn(Joints(200), 0)) is Error("Base outside calibrated range")
+	Ready.Turn(Command.Turn(Joints.Home, List(Number))) is Error("Supply j1..j5 or column displacement p")
+	if command.given.Length is 0
+		return Error("Supply j1..j5 or column displacement p")
+	mutable turned = joints
+	for command.given
+		amount = command.joints.Numbers(value)
+		if limits.IsValid(value, amount) is false
+			return Error(Limits.Names(value) + " outside calibrated range")
+		turned = turned.With(value, amount)
+	Planner(limits, turned, 1 is in command.given then turned.arm >= 0 else isPositive)
+Follow(command) Planner
+	Ready.Follow(Command.Trajectory(Vector3(-300, 100, 100), 150)).joints.column.IsNearlyEqual(129.548, 0.01)
+	Ready.Follow(Command.Trajectory(Vector3(300, 100, 100), 400)) is Error(Outside)
+	if command.clearance < command.target.Z
+		return Error("clearance_z must be at least target z")
+	path = Trajectory(Position, command)
+	mutable planned = value
+	for pathSamples
+		next = planned.Reach(path.Point((index + 1) / pathSamples))
+		if next is Error
+			return next
+		planned = next
+	planned
+Reach(point Vector3) Planner
+	Ready.Reach(above).Position.DistanceTo(above) < 0.001
+	Ready.Reach(above).isPositive and Folded.Reach(above).isPositive is false
+	Ready.Reach(Vector3(500, 0, 100)) is Error(Outside)
+	Planner(narrow, Joints.Home).Reach(Vector3(100, 0, 100)) is Error(Outside)
+	preferred = Side(point, isPositive)
+	if preferred is not Error
+		return preferred
+	other = Side(point, isPositive is false)
+	other is Error then Error(Outside) else other
+Side(point Vector3, positive Boolean) Planner
+	Ready.Side(above, false).joints.arm < 0 and Ready.Side(above, false).joints.grip is 10
+	solved = Kinematics(limits.geometry).Solve(point, positive)
+	if solved is Error
+		return solved
+	if limits.IsValid(0, solved.base) is false or limits.IsValid(1, solved.arm) is false
+		return Error(Outside)
+	Planner(limits, Joints(joints, base = solved.base, arm = solved.arm, column = solved.column), positive)
+Position Vector3
+	Ready.Position is Kinematics.Stretched
+	Kinematics(limits.geometry).Forward(joints)
+All(commands List(Command)) Planner
+	Ready.All(List(Command)) is Error("Motion requires 1 to 16 commands")
+	Ready.All((Command.Move(above), Command.Grip(80))).joints.grip is 80
+	Ready.All((Command.Grip(80), Command.Move(Vector3(900, 0, 0)))) is Error(Outside)
+	if commands.Length is 0 or commands.Length > Motion.MostCommands
+		return Error("Motion requires 1 to 16 commands")
+	mutable planned = value
+	for commands
+		next = planned.After(value)
+		if next is Error
+			return next
+		planned = next
+	planned

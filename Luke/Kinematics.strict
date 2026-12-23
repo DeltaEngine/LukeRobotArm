@@ -1,0 +1,69 @@
+has geometry = Geometry.Shipped
+constant OutsideWorkspace = "OutsideWorkspace"
+constant sample = Kinematics(Geometry.Shipped)
+constant Stretched = sample.Forward(Joints(column = 185))
+constant bent = Joints(30, 60, 100)
+constant folded = Joints(-45, -100, 300)
+constant beyond = 0.999
+constant halfTurn = 180
+constant rounding = 0.0001
+Forward(joints) Vector3
+	Stretched.DistanceTo(Vector3(385.30503, 0, 152.10377)) < 0.0001
+	sample.Forward(Joints(90, 0, 185)).DistanceTo(Vector3(0, 385.30503, 152.10377)) < 0.0001
+	length = geometry.ArmOne(joints.column)
+	first = Degrees(joints.base)
+	second = Degrees(joints.base + joints.arm)
+	across = length * first.Cos + geometry.ArmTwoLength * second.Cos
+	Vector3(across, length * first.Sin + geometry.ArmTwoLength * second.Sin, geometry.Height(joints.column))
+Solve(target Vector3, isPositive Boolean) Joints
+	IsSame(sample.Solve(sample.Forward(bent), true), bent)
+	IsSame(sample.Solve(sample.Forward(folded), false), folded)
+	sample.Solve(Vector3(500, 0, 100), true) is Error(OutsideWorkspace)
+	sample.Solve(Vector3(200, 0, 330), true) is Error(OutsideWorkspace)
+	sample.Solve(Vector3(200, 0, -22), true) is Error(OutsideWorkspace)
+	sample.Solve(Vector3(-159.157516, 159.240021, -21.7393742), true).column is 0
+	column = Hold(geometry.Column(target.Z), 0, geometry.MovableZDistance)
+	cosine = Hold(Cosine(target, column), -1, 1)
+	if column is Error or cosine is Error
+		return Error(OutsideWorkspace)
+	arm = Bend(cosine) * (isPositive then 1 else -1)
+	Joints(Base(target, arm, column), arm, column)
+Hold(number, lowest Number, highest Number) Number
+	sample.Hold(0.5, 0, 1) is 0.5 and sample.Hold(1.00001, 0, 1) is 1
+	sample.Hold(1.1, 0, 1) is Error(OutsideWorkspace)
+	if number < lowest - rounding or number > highest + rounding
+		return Error(OutsideWorkspace)
+	number.Clamp(lowest, highest)
+IsSame(joints, other Joints) Boolean
+	IsSame(bent, bent) and IsSame(bent, folded) is false
+	for joints.Numbers
+		if (value - other.Numbers(index)).Absolute > 0.001
+			return false
+	true
+Cosine(target Vector3, column Number) Number
+	sample.Cosine(Stretched, 185).IsNearlyEqual(1)
+	sample.Cosine(Vector3(0, 0, 0), 185) < -1
+	length = geometry.ArmOne(column)
+	second = geometry.ArmTwoLength
+	(target.X * target.X + target.Y * target.Y - length * length - second * second) / (2 * length * second)
+Bend(cosine Number) Number
+	sample.Bend(0) is 90 and sample.Bend(1) is 0 and sample.Bend(-1) is 180
+	Angle((1 - cosine * cosine).SquareRoot, cosine)
+Angle(along Number, across Number) Number
+	sample.Angle(0, -1) is 180 and sample.Angle(-1, 0) is -90 and sample.Angle(1, 1) is 45
+	Vector2(along, across).Atan.number
+Base(target Vector3, arm Number, column Number) Number
+	sample.Base(Stretched, 0, 185) is 0
+	turn = Degrees(arm)
+	inner = Angle(geometry.ArmTwoLength * turn.Sin, geometry.ArmOne(column) + geometry.ArmTwoLength * turn.Cos)
+	-(inner - Angle(target.Y, target.X)).Wrap(-halfTurn, halfTurn)
+Nearest(target Vector3) Vector3
+	sample.Nearest(Vector3(200, 100, 50)) is Vector3(200, 100, 50)
+	sample.Nearest(Vector3(900, 0, 100)).X < 420 and sample.Nearest(Vector3(900, 0, 100)).X > 400
+	column = geometry.Column(target.Z)
+	cosine = Cosine(target, column)
+	if cosine.Absolute <= beyond
+		return target
+	arm = Bend(cosine.Clamp(-beyond, beyond))
+	reached = Forward(Joints(Base(target, arm, column), arm, column))
+	Vector3(reached.X, reached.Y, target.Z)

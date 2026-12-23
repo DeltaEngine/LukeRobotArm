@@ -1,0 +1,23 @@
+has minimum = 20
+has maximum = 4096
+has center = 2058
+constant StepsPerDegree = 4096 / 360
+constant Uncalibrated = ServoRange(minimum = 20)
+constant Base = ServoRange(center = 2098)
+constant Pitch = ServoRange(center = 1020)
+Calibrated(measured Number) ServoRange
+	ServoRange.Calibrated(4096) is Uncalibrated
+	ServoRange.Calibrated(3093).center is 1556
+	ServoRange(maximum = measured, center = ((measured + minimum) / 2).Floor)
+IsValid(angle Number) Boolean
+	Uncalibrated.IsValid(0) and Uncalibrated.IsValid(179.12109375)
+	Uncalibrated.IsValid(179.2) is false and Uncalibrated.IsValid(-179.2) is false
+	position = center - angle * StepsPerDegree
+	minimum < maximum and position >= minimum and position <= maximum
+Lowest Number
+	Uncalibrated.Lowest is -179.12109375
+	(center - maximum) / StepsPerDegree
+Highest Number
+	Uncalibrated.Highest is 179.12109375
+	ServoRange(center = 1020).Highest is 87.890625
+	(center - minimum) / StepsPerDegree

@@ -1,0 +1,28 @@
+has position = 0
+has speed = 0
+constant sampleSpeed = 10
+constant sampleAcceleration = 40
+constant Tick = 0.025
+constant margin = 1.8
+constant Rest = Axis(position = 0)
+constant Moving = Axis(0, 10)
+Step(target Number, fastest Number, acceleration Number) Axis
+	Rest.Step(100, 10, 40) is Axis(0.025, 1)
+	Moving.Step(100, 10, 40) is Axis(0.25, 10)
+	Moving.Step(0.1, 10, 1000) is Axis(0.1, 0)
+	Moving.Step(-100, 10, 40).speed is 9
+	Rest.Step(0, 10, 40) is Rest
+	distance = target - position
+	change = acceleration * Tick
+	braking = (margin * acceleration * distance.Absolute).SquareRoot
+	wanted = braking.Minimum(fastest).Minimum(distance.Absolute / Tick) * distance.Sign
+	next = wanted.Clamp(speed - change, speed + change)
+	isReached = next.Absolute <= change and (distance - next * Tick).Absolute < 0.000001
+	isReached then Axis(target, 0) else Axis(position + next * Tick, next)
+Moved(target Number, ticks Number) Axis
+	Rest.Moved(20, 100).position is 20 and Rest.Moved(20, 100).speed is 0
+	Rest.Moved(20, 10).position is 1.375
+	mutable axis = value
+	for ticks
+		axis = axis.Step(target, sampleSpeed, sampleAcceleration)
+	axis
