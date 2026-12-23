@@ -4,6 +4,8 @@ type Position = {
   cartesian_mm: { x: number; y: number; z: number };
   column_height_mm: number;
   motors: { name: string; angle?: number; percent?: number }[];
+  current_motion?: unknown;
+  pending_motions?: unknown[];
 };
 type Command = Record<string, unknown>;
 type Motion = { mode?: string; description?: string; commands?: Command[] };
@@ -20,6 +22,8 @@ const TIMEOUT_MS = 3000;
 const STOP_MS = 15000;
 const RETRY_MS = 100;
 const TOKEN_KEY = 'luke-robot-token';
+// The arm halts when this page gives no sign of life for so long. Two lost answers in a row take 8 seconds.
+const HALT_AFTER_S = 10;
 // The firmware r161 and its own API description name the wrist motors differently.
 const JOINTS: Record<string, string> = {
   Base: 'j1', Arm: 'j2',
@@ -84,6 +88,17 @@ function stops(last: Position | null): Motion[] {
   return commands.map((command) => ({ mode: 'replace', description: 'Stop', commands: [command] }));
 }
 
+/** A phone that turns its screen off stops this page, and then the arm would halt in the middle of a movement. */
+let screen: Promise<WakeLockSentinel | undefined> | undefined;
+function keepScreenOn(isMoving: boolean) {
+  if (!isMoving) {
+    screen?.then((lock) => lock?.release()).catch(() => {});
+    screen = undefined;
+  } else {
+    screen ??= globalThis.navigator?.wakeLock?.request('screen').catch(() => undefined);
+  }
+}
+
 /** Slider j4 of the page turns the hand, the robot calls that joint j3. */
 async function readLimits(): Promise<Arm['limits']> {
   const { jointLimits: limits } = await ask('/parameters');
@@ -146,6 +161,8 @@ export function openHttp({ up, down, log, arm }: Events) {
   let limits: Arm['limits'] = null;
   let refusal = '';
   let needsToken = true;
+  let isMoving = false;
+  let lastSign = 0;
   let work: Promise<void> = Promise.resolve();
 
   function report(isAnswering: boolean) {
@@ -158,7 +175,7 @@ export function openHttp({ up, down, log, arm }: Events) {
   async function connect() {
     if (token || !needsToken) return;
     try {
-      keepToken((await ask('/connect', undefined, 'POST')).token);
+      keepToken((await ask('/connect', { halt_after: HALT_AFTER_S })).token);
       if (!isOpen) leave();
     } catch (error) {
       if (!(error instanceof Refused) || error.status !== 404) throw error;
@@ -183,11 +200,23 @@ export function openHttp({ up, down, log, arm }: Events) {
     }
   }
 
+  /** Every call with the token is a sign of life. A page nobody looks at gives none, so that the robot becomes free. */
+  const isUsing = () => isMoving || !globalThis.document?.hidden;
+
+  function follow(position: Position) {
+    const wasMoving = isMoving;
+    isMoving = Boolean(token && (position.current_motion || position.pending_motions?.length));
+    if (wasMoving && !isMoving && Date.now() - lastSign > HALT_AFTER_S * 1000) {
+      refusal = `This page had no connection for more than ${HALT_AFTER_S} seconds, so the arm was halted.`;
+    }
+    lastSign = Date.now();
+    keepScreenOn(isMoving);
+    last = position;
+  }
+
   async function look() {
-    // Every call with the token keeps the connection. A page nobody looks at lets the robot become free.
-    const isSeen = !globalThis.document?.hidden;
-    const given = isSeen && token;
-    const status = await ask('/status', undefined, 'GET', isSeen);
+    const given = isUsing() && token;
+    const status = await ask('/status', undefined, 'GET', isUsing());
     if (given && given === token && status.yours === false) keepToken('');
     hasStop = status.stopped !== undefined;
     if (status.status !== 'Ready') hasLimits = false;
@@ -204,7 +233,7 @@ export function openHttp({ up, down, log, arm }: Events) {
 
   async function poll() {
     try {
-      last = await ask('/position', undefined, 'GET', false);
+      follow(await ask('/position', undefined, 'GET', isUsing()));
       await look();
       lost = 0;
       report(true);
@@ -278,6 +307,7 @@ export function openHttp({ up, down, log, arm }: Events) {
     close() {
       isOpen = false;
       clearTimeout(timer);
+      keepScreenOn(false);
       leave();
     },
   };

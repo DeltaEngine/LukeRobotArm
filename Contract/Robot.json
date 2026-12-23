@@ -281,7 +281,8 @@
         },
         {"method": "POST", "path": "/move", "body": {"commands": [{"type": "joints", "j1": 20}]}, "status": 401, "answer": {"error": "Connect first: POST /connect gives a token"}},
         {"method": "POST", "path": "/disconnect", "status": 401, "answer": {"error": "This client is not connected"}},
-        {"method": "POST", "path": "/connect", "status": 200, "answer": {"token": "0123456789abcdef0123456789abcdef", "expires_after_seconds": 300}},
+        {"method": "POST", "path": "/connect", "body": {"halt_after": 2}, "status": 400, "answer": {"error": "The body can only be {\"halt_after\": 3 to 300 seconds}"}},
+        {"method": "POST", "path": "/connect", "body": {"halt_after": 10}, "status": 200, "answer": {"token": "0123456789abcdef0123456789abcdef", "expires_after_seconds": 300, "halt_after": 10}},
         {
           "method": "GET",
           "path": "/status",

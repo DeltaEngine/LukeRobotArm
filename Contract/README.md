@@ -21,7 +21,7 @@ Most questions are asked by a client that is connected. In a state with `"token"
 | `GET /parameters` | `movableZDistance` and `jointLimits`, once the robot is `Ready` |
 | `POST /move` | all movements: a list of `commands` with a `description`, `mode` replaces or resumes the running one |
 | `POST /stop`, `POST /release` | without a body |
-| `POST /connect`, `POST /disconnect` | begin and end the control of the robot, without a body |
+| `POST /connect`, `POST /disconnect` | begin and end the control of the robot. `/connect` takes `{"halt_after": 10}`, or no body |
 
 - **Fields.** Every field of an answer is in the file. Numbers differ from robot to robot, only their type counts. The same
   goes for the texts named in `varies`. All other texts, for example the names of the motors, are fixed.
@@ -42,12 +42,17 @@ Most questions are asked by a client that is connected. In a state with `"token"
 - **End.** With `/disconnect`, 5 minutes after the last call with the token (`expires_after_seconds`), and at every restart. Reading
   with the token counts as a call, and so do a running movement and an update.
 - **Movements.** When the connection ends, the arm is halted in a controlled way and nothing waits any more. The next client can
-  move at once. After `/stop` it needs `/release` as always. A client that disappears does not halt its movements: they go on to
-  their end, and 5 minutes later the robot is free.
+  move at once. After `/stop` it needs `/release` as always. When a client just disappears, its movements go
+  on to their end, and 5 minutes later the robot is free.
+- **Sign of life.** A client can choose at `/connect` that the arm halts when it gives none: `{"halt_after": 10}`, 3 to 300 whole seconds.
+  Every call with the token is a sign. When none comes for so long, the arm is halted and nothing waits any more, at most a second
+  later. The connection stays, so the client goes on after a short gap with its token. The answer repeats the value, 0 means never.
+  Anything else in the body is refused, so that nobody believes in a halt that does not come.
 - **Web pages** can connect only from `https://lukerobotarm.com`, from `http://localhost` and `http://127.0.0.1` with any port, and
   from the pages of the robot itself. The browser names the page in `Origin`, others get 403. Programs send no `Origin` and may connect.
-- **The page** connects with the first command, not before, so watching keeps nobody away. It sends the token with `/status` while
-  somebody can see it. It asks for a new token once when it hears 401.
+- **The page** connects with the first command, not before, so watching keeps nobody away. It always sends `halt_after` 10. It asks
+  every second, and after 4 seconds again when an answer is lost, so two lost answers in a row do not halt the arm. It sends the
+  token while somebody can see it or the arm moves, and keeps the screen of a phone on during a movement. It asks for a new token once when it hears 401.
 
 ## Versions
 

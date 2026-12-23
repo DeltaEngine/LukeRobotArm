@@ -17,11 +17,13 @@ async function robot({ delays = {}, arrives = 0, refuse = () => false, next = fa
     if (method === 'POST') state.paths.push(path);
     const isMine = state.token !== '' && headers.Authorization === `Bearer ${state.token}`;
     state.tokens.push(`${path} ${isMine}`);
+    if (isMine) state.signs?.push(performance.now());
     if (next && method === 'POST' && path !== '/connect' && path !== '/stop' && !isMine) return answer(401, { error: 'Connect first' });
     if (['/stop', '/release', '/connect', '/disconnect'].includes(path)) {
       if (!next) return answer(404, { error: 'Endpoint not found; see /swagger' });
       if (path === '/connect' && state.isTaken) return answer(409, { error: 'In use for 1 minute' });
       if (path === '/connect') await wait(state.delays[path] ?? 0);
+      if (path === '/connect') state.haltAfter = motion?.halt_after;
       if (path === '/connect') return answer(200, { token: state.token = `secret${++state.given}`, expires_after_seconds: 300 });
       if (path === '/disconnect') { state.token = ''; return answer(200, { message: '' }); }
       await wait(path === '/release' ? arrives : 0);
@@ -39,6 +41,7 @@ async function robot({ delays = {}, arrives = 0, refuse = () => false, next = fa
     signal?.throwIfAborted();
     if (path === '/parameters') return answer(200, { movableZDistance: 420, ...(next && { jointLimits: { j1: { min: -170, max: 160 }, j3: { min: -90, max: 80 } } }) });
     return answer(200, motion ? { motions: 1, description: '' } : {
+      current_motion: state.isMoving ? {} : null, pending_motions: [],
       cartesian_mm: { x: 300, y: 0, z: 100 }, column_height_mm: 185,
       motors: [{ name: 'Base', angle: 20 }, { name: 'Hand rotation', angle: 5 }, { name: 'Gripper', percent: 40 }],
     });
@@ -200,6 +203,50 @@ const checks = {
     await wait(50);
     assert.equal(state.given, 1, 'the token is still there');
   }),
+  'while the arm moves the page gives signs, also when nobody looks and answers are slow or lost': () => robot({ next: true }, async ({ http, state }) => {
+    http.send({ command: 'home' });
+    await wait(50);
+    assert.equal(state.haltAfter, 10);
+    state.isMoving = true;
+    await wait(1100);
+    globalThis.document = { hidden: true };
+    state.signs = [];
+    state.delays['/position'] = 2400;
+    await wait(5000);
+    state.lost = true;
+    await wait(2500);
+    state.lost = false;
+    state.delays['/position'] = 0;
+    await wait(2100);
+    delete globalThis.document;
+    const gaps = state.signs.slice(1).map((at, index) => at - state.signs[index]);
+    assert.ok(gaps.length > 4 && Math.max(...gaps) < 5000, `longest silence ${Math.round(Math.max(...gaps))} ms`);
+  }),
+  'a page that was asleep says why the arm stands': () => robot({ next: true }, async ({ http, state }) => {
+    http.send({ command: 'home' });
+    state.isMoving = true;
+    await wait(1100);
+    const now = Date.now;
+    Date.now = () => now() + 11000;
+    state.isMoving = false;
+    await wait(1100);
+    Date.now = now;
+    assert.match(state.arm.text, /no connection for more than 10 seconds/);
+  }),
+  'the screen stays on during a movement': async () => {
+    const locks = [];
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { wakeLock: { request: async () => { const lock = { isOn: true, release() { this.isOn = false; } }; locks.push(lock); return lock; } } } });
+    await robot({ next: true }, async ({ http, state }) => {
+      http.send({ command: 'home' });
+      state.isMoving = true;
+      await wait(1100);
+      assert.deepEqual(locks.map(({ isOn }) => isOn), [true]);
+      state.isMoving = false;
+      await wait(1000);
+      assert.deepEqual(locks.map(({ isOn }) => isOn), [false]);
+    });
+    delete globalThis.navigator;
+  },
   'limits come from the robot, if it has them': async () => {
     await robot({ next: true }, async ({ state }) => assert.deepEqual(state.arm.limits, { j1: { min: -170, max: 160 }, j4: { min: -90, max: 80 } }));
     await robot({}, async ({ state }) => assert.deepEqual([state.arm.limits, state.arm.needsRelease], [null, false]));

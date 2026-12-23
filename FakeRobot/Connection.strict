@@ -3,14 +3,19 @@ has since = 0
 has lastCall = 0
 has count = 0
 has isCaller = false
+has lastSign = 0
+has haltAfter = 0
+has isHalted = false
 constant Lasting = 300
 constant Nobody = Connection
 constant First = Nobody.Begin(10)
-Begin(now Number) Connection
+constant Watched = Nobody.Begin(10, 5)
+Begin(now Number, seconds = 0) Connection
 	First.token is "fake0001" and First.since is 10
-	First.Begin(20) is First
+	First.Begin(20).token is First.token and First.Begin(20).since is 10 and First.Begin(20, 5).haltAfter is 5
 	First.End.Begin(20).token is "fake0002"
-	token is "" then Connection("fake" + ("000" + (count + 1)), now, now, count + 1) else value
+	begun = token is "" then Connection("fake" + ("000" + (count + 1)), now, now, count + 1) else value
+	Connection(begun, lastCall = now, lastSign = now, haltAfter = seconds, isHalted = false)
 End Connection
 	First.End.token is "" and First.End.count is 1
 	Connection(count = count)
@@ -19,12 +24,21 @@ Call(given Text, now Number) Connection
 	First.Call("fake0002", 50).isCaller is false and First.Call("fake0002", 50).lastCall is 10
 	Nobody.Call("", 50).isCaller is false
 	isKnown = token is not "" and given is token
-	Connection(value, lastCall = isKnown then now else lastCall, isCaller = isKnown)
+	if isKnown
+		return Connection(value, lastCall = now, lastSign = now, isHalted = false, isCaller = true)
+	Connection(value, isCaller = false)
+IsSilent(now Number) Boolean
+	Watched.IsSilent(14.9) is false and Watched.IsSilent(15) and First.IsSilent(200) is false
+	Watched.Call("fake0001", 14).IsSilent(18) is false and Watched.Call("other", 14).IsSilent(15)
+	haltAfter > 0 and isHalted is false and now - lastSign >= haltAfter
 At(now Number, isBusy Boolean) Connection
 	First.At(309, false) is First and First.At(310, false).token is ""
 	First.At(310, true).lastCall is 310
+	Watched.At(15, false).isHalted and Watched.At(15, false).IsSilent(16) is false and Watched.At(15, false).token is "fake0001"
 	if token is ""
 		return value
+	if IsSilent(now)
+		return Connection(value, isHalted = true, lastCall = isBusy then now else lastCall)
 	isBusy then Connection(value, lastCall = now) else now - lastCall < Lasting then value else End
 Seconds(now Number) Number
 	First.Seconds(15.5) is 5 and Nobody.Seconds(15.5) is 0

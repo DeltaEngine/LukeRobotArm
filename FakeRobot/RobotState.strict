@@ -26,6 +26,7 @@ constant unclear = "Base angle unknown after a restart. Clear the area, then /re
 constant stalled = "Column stalled. Remove the obstacle, empty the gripper, then /release: the column is homed again"
 constant Stalled = Start.Ask("/fake/stalled", "").Ask(connectPath, "")
 constant Waiting = Start.Ask("/fake/waiting", "").Ask(connectPath, "")
+constant crossing = "{\"commands\":[{\"type\":\"joints\",\"j1\":90,\"speedPercentage\":5}]}"
 constant raising = "{\"commands\":[{\"type\":\"joints\",\"p\":200}]}"
 constant columnIndex = 2
 constant identityPath = "/.well-known/luke"
@@ -49,6 +50,8 @@ constant reading = "GET"
 constant faking = "/fake/"
 constant minute = 60
 constant unconnected = "Connect first: POST /connect gives a token for the header Authorization: Bearer ..."
+constant wrongHalt = "The body can only be {\"halt_after\": 3 to 300 seconds}"
+constant Watched = Free.Ask(connectPath, "{\"halt_after\":5}")
 constant freeing = ". It becomes free when the other client disconnects or has not called for 5 minutes"
 Ask(path Text, body Text) RobotState
 	Start.Ask("/nothing", "").reply is HttpReply.Failed(404, "Endpoint not found; see /swagger")
@@ -57,8 +60,11 @@ After(seconds Number) RobotState
 	Moving.After(6).arm.IsResting and Moving.After(0.1).arm.IsResting is false
 	Forgotten.After(0.5).connection.token is Next.connection.token and Forgotten.After(1.5).connection.token is ""
 	RobotState(Moving, connection = Forgotten.connection).After(1.5).connection.token is Next.connection.token
+	Watched.Ask("/move", crossing).After(4.9).arm.IsResting is false
+	Watched.Ask("/move", crossing).After(5.1).After(1).arm.IsResting and Watched.Ask("/move", crossing).After(5.1).connection.token is Watched.connection.token
 	moved = arm.After(seconds)
-	RobotState(value, arm = moved, connection = connection.At(moved.now, moved.IsResting is false))
+	kept = connection.IsSilent(moved.now) then moved.Stopped else moved
+	RobotState(value, arm = kept, connection = connection.At(moved.now, kept.IsResting is false))
 Answer(request HttpRequest) RobotState
 	Free.Answer(HttpRequest(posting, movePath, HttpReply.Json, pick)).reply.status is 401
 	Free.Answer(HttpRequest(posting, stopPath)).isStopped
@@ -66,20 +72,36 @@ Answer(request HttpRequest) RobotState
 	if isNext is false or request.Path.StartsWith(faking)
 		return Do(request)
 	if request.Method is posting and request.Path is connectPath
-		return Connect(request.Token)
+		return Connect(request.Token, HaltAfter(request.Body))
 	called = RobotState(value, connection = connection.Call(request.Token, arm.now))
 	if request.Method is reading or request.Path is stopPath or called.connection.isCaller
 		return called.Do(request)
 	called.Refuse(HttpReply.Unknown, unconnected)
-Connect(given Text) RobotState
+HaltAfter(body Text) Number
+	Start.HaltAfter("") is 0 and Start.HaltAfter("{\"halt_after\":10}") is 10
+	Start.HaltAfter("{\"halt_after\":2}") is -1 and Start.HaltAfter("{\"halt_after\":301}") is -1
+	Start.HaltAfter("{\"halt_afer\":10}") is -1 and Start.HaltAfter("{") is -1
+	if body is "" or body is "{}"
+		return 0
+	read = Json(body)
+	if read is Error or read.Keys.Length is not 1
+		return -1
+	seconds = read("halt_after").text to Number
+	if seconds is Error or seconds < 3 or seconds > 300
+		return -1
+	seconds
+Connect(given Text, seconds Number) RobotState
 	Json(Next.reply.body)("token") to Text is Next.connection.token
-	Next.Connect(Next.connection.token).reply.status is 200
-	Forgotten.Connect("").reply.status is 409
-	Json(Forgotten.Connect("").reply.body)("error").text.StartsWith("\"In use for 2 minutes")
+	Next.Connect(Next.connection.token, 0).reply.status is 200 and Free.Connect("", -1).reply.status is 400
+	Forgotten.Connect("", 0).reply.status is 409
+	Json(Forgotten.Connect("", 0).reply.body)("error").text.StartsWith("\"In use for 2 minutes")
+	if seconds < 0
+		return Refuse(HttpReply.Invalid, wrongHalt)
 	if connection.token is not "" and given is not connection.token
 		return RobotState(value, reply = InUse)
-	begun = connection.Begin(arm.now)
-	shown = JsonWriter.Object.With("token", begun.token).With("expires_after_seconds", Connection.Lasting)
+	begun = connection.Begin(arm.now, seconds)
+	shown = JsonWriter.Object.With("token", begun.token).With("expires_after_seconds", Connection.Lasting).With(
+		"halt_after", seconds)
 	RobotState(value, connection = begun, reply = HttpReply(HttpReply.Fine, shown.text))
 InUse HttpReply
 	Next.InUse.body.IndexOf("less than a minute") > 0 and Forgotten.InUse.body.IndexOf("for 2 minutes.") > 0
