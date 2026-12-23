@@ -1,0 +1,16 @@
+has IsRound Boolean
+has place Matrix
+has size Vector3
+has Tone Number
+constant Cube = Part(false, Matrix.Translation(Vector3(1, 2, 3)), Vector3(2, 4, 6), 0)
+Model Matrix
+	Cube.Model.Transform(Vector3.Zero) is Vector3(1, 2, 3)
+	Cube.Model.Transform(Vector3(0.5, -0.5, 1)) is Vector3(2, 0, 9)
+	place * Matrix((size.X, 0, 0, 0, 0, size.Y, 0, 0, 0, 0, size.Z, 0, 0, 0, 0, 1))
+Lean(angle Number) Matrix
+	Part.Lean(0) is Matrix.Identity
+	Part.Lean(-90).Transform(Vector3(0, 0, -1)).DistanceTo(Vector3.UnitX) < 0.000001
+	Part.Lean(-20).Transform(Vector3.UnitZ).X.IsNearlyEqual(-0.34202, 0.0001)
+	cosine = Degrees(angle).Cos
+	sine = Degrees(angle).Sin
+	Matrix((cosine, 0, -sine, 0, 0, 1, 0, 0, sine, 0, cosine, 0, 0, 0, 0, 1))

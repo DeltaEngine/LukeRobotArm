@@ -1,0 +1,56 @@
+has vertices Numbers
+constant Sides = 24
+constant VertexSize = 6
+constant corners = (-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5)
+constant quarter = 90
+constant halfTurn = 180
+constant turnsOfCube = (0, 90, 180, 270)
+Box Shape
+	Shape.Box.vertices.Length is 36 * VertexSize
+	Shape.Box.Farthest.IsNearlyEqual(Vector3(0.5, 0.5, 0.5).Length)
+	mutable numbers = List(Number)
+	for turnsOfCube
+		numbers = numbers + Face(Matrix.RotationZ(Degrees(value)) * Part.Lean(quarter))
+	Shape(numbers + Face(Matrix.Identity) + Face(Part.Lean(halfTurn)))
+Face(turn Matrix) Numbers
+	Shape.Face(Matrix.Identity).Slice(0, VertexSize) is (-0.5, -0.5, 0.5, 0, 0, 1)
+	normal = turn.Transform(Vector3.UnitZ).Numbers
+	mutable numbers = List(Number)
+	for corners.Length / 2
+		numbers = numbers + turn.Transform(Vector3(corners(index * 2), corners(index * 2 + 1), 0.5)).Numbers + normal
+	numbers
+Cylinder Shape
+	Shape.Cylinder.vertices.Length is Sides * 12 * VertexSize
+	Shape.Cylinder.Farthest.IsNearlyEqual(Vector3(1, 0, 0.5).Length)
+	mutable numbers = List(Number)
+	for Sides
+		numbers = numbers + Slice(Around(index), Around(index + 1))
+	Shape(numbers)
+Around(step Number) Vector3
+	Shape.Around(0) is Vector3.UnitX and Shape.Around(Sides / 4).DistanceTo(Vector3.UnitY) < 0.000001
+	angle = Degrees(step * halfTurn * 2 / Sides)
+	Vector3(angle.Cos, angle.Sin, 0)
+Slice(left Vector3, right Vector3) Numbers
+	Shape.Slice(Vector3.UnitX, Vector3.UnitY).Length is 12 * VertexSize
+	up = Vector3.UnitZ * 0.5
+	first = Corner(left - up, left) + Corner(right - up, right) + Corner(right + up, right)
+	second = Corner(left - up, left) + Corner(right + up, right) + Corner(left + up, left)
+	first + second + Cap(left, right, up) + Cap(right, left, up * -1)
+Cap(left Vector3, right Vector3, up Vector3) Numbers
+	Shape.Cap(Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ).Slice(0, 3) is (0, 0, 1)
+	normal = up.Normalize
+	Corner(up, normal) + Corner(left + up, normal) + Corner(right + up, normal)
+Corner(point Vector3, normal Vector3) Numbers
+	Shape.Corner(Vector3.UnitX, Vector3.UnitZ) is (1, 0, 0, 0, 0, 1)
+	point.Numbers + normal.Numbers
+Indices Numbers
+	Shape((1, 2, 3, 0, 0, 1, 4, 5, 6, 0, 0, 1)).Indices is (0, 1)
+	for vertices.Length / VertexSize
+		index
+Farthest Number
+	Shape((3, 4, 0, 0, 0, 1)).Farthest is 5
+	mutable farthest = 0
+	for vertices.Length / VertexSize
+		start = index * VertexSize
+		farthest = farthest.Maximum(Vector3(vertices(start), vertices(start + 1), vertices(start + 2)).Length)
+	farthest

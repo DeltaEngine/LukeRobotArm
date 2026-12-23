@@ -1,0 +1,31 @@
+has turn = 35
+has lift = 24
+has distance = 1500
+constant Start = Orbit(35)
+constant Center = Vector3(110, 0, 230)
+constant degreesPerPixel = 0.35
+constant lowest = 2
+constant highest = 88
+constant nearest = 450
+constant farthest = 3000
+constant uprightWidening = 1.4
+constant halfTurn = 180
+constant quarter = 90
+Eye(aspect Number) Vector3
+	Orbit(0, 0, 1000).Eye(2).DistanceTo(Center + Vector3(0, -1000, 0)) < 0.001
+	Orbit(90, 0, 1000).Eye(2).DistanceTo(Center + Vector3(1000, 0, 0)) < 0.001
+	Orbit(0, 0, 1000).Eye(0.5).DistanceTo(Center) > 1500
+	around = Degrees(turn - quarter)
+	up = Degrees(lift)
+	Center + Vector3(around.Cos * up.Cos, around.Sin * up.Cos, up.Sin) * (distance * Widening(aspect))
+Widening(aspect Number) Number
+	Orbit.Widening(1.6) is 1 and Orbit.Widening(1) is 1 and Orbit.Widening(0.5) is 1.7
+	1 + (1 - aspect).Maximum(0) * uprightWidening
+Drag(pixels Vector2) Orbit
+	Orbit(10, 20).Drag(Vector2(100, 0)).turn is -25
+	Orbit(10, 20).Drag(Vector2(0, 1000)).lift is highest and Orbit(10, 20).Drag(Vector2(0, -1000)).lift is lowest
+	turned = (turn - pixels.X * degreesPerPixel).Wrap(-halfTurn, halfTurn)
+	Orbit(turned, (lift + pixels.Y * degreesPerPixel).Clamp(lowest, highest), distance)
+Zoom(factor Number) Orbit
+	Start.Zoom(2).distance is 750 and Start.Zoom(100).distance is nearest and Start.Zoom(0.1).distance is farthest
+	Orbit(turn, lift, (distance / factor).Clamp(nearest, farthest))

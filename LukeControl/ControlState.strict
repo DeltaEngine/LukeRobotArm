@@ -1,0 +1,115 @@
+has arm = SimulatedArm.Ready
+has goal = Joints.Home
+has sent = Joints.Home
+has speed = 65
+has message = ""
+has path List(Vector3)
+has seconds = 0
+has owed = 0
+constant Start = ControlState(speed = 65)
+constant OutOfReach = "Out of reach: this is the nearest place the hand can go"
+constant raisedPitch = -90
+constant pitchIndex = 4
+constant longestSeconds = 20
+constant dotSteps = 4
+constant most = 0.1
+constant target = Vector3(200, 200, 100)
+constant Aimed = Start.Reach(target)
+constant Moving = Aimed.Move
+constant Failing = ControlState(Start, arm = SimulatedArm(SimulatedArm.Ready, failure = "Broken"))
+Lowest(index Number) Number
+	Start.Lowest(4) is -90 and Start.Lowest(2) is 0 and Start.Lowest(0) < -175
+	index is pitchIndex then raisedPitch else arm.limits.Lowest(index)
+Highest(index Number) Number
+	Start.Highest(2) is 370 and Start.Highest(6) is 100
+	arm.limits.Highest(index)
+Turn(index Number, amount Number) ControlState
+	Start.Turn(1, 40).goal.arm is 40 and Start.Turn(1, 40).IsPending
+	Start.Turn(1, 400).goal.arm < 180 and Start.Turn(4, -200).goal.pitch is -90
+	Aim(goal.With(index, amount.Clamp(Lowest(index), Highest(index))), "")
+Reach(point Vector3) ControlState
+	Aimed.Hand.DistanceTo(target) < 0.001 and Aimed.message is ""
+	Start.Reach(Vector3(900, 0, 100)).message is OutOfReach
+	Start.Reach(Vector3(900, 0, 100)).Hand.X > 400
+	Start.Reach(Vector3(200, 200, 900)).goal.column is 370
+	geometry = arm.limits.geometry
+	height = point.Z.Clamp(geometry.Height(0), geometry.Height(geometry.MovableZDistance))
+	near = Kinematics(geometry).Nearest(Vector3(point.X, point.Y, height))
+	planned = Planner(arm.limits, goal, goal.arm >= 0).Reach(near)
+	if planned is Error
+		return ControlState(value, message = OutOfReach)
+	Aim(planned.joints, near.DistanceTo(point) > 1 then OutOfReach else "")
+Aim(joints, note Text) ControlState
+	Start.Aim(Joints.Home, "a").message is "a" and Start.Aim(Joints.Home, "").path.Length is 0
+	Aimed.path.Length > 5 and Aimed.path.Last.DistanceTo(target) < 5
+	aimed = ControlState(value, goal = joints, message = note, path = List(Vector3), seconds = 0)
+	aimed.IsPending then aimed.Foresee else aimed
+Hand Vector3
+	Start.Hand is Kinematics.Stretched
+	Kinematics(arm.limits.geometry).Forward(goal)
+IsPending Boolean
+	Start.IsPending is false and Aimed.IsPending and Moving.IsPending is false
+	Failing.IsPending
+	goal is not sent or arm.failure is not ""
+Wanted Motion
+	Start.Turn(6, 40).Wanted.commands.Length is 1
+	Aimed.Wanted.commands.First.given is (0, 1, 2)
+	Aimed.Turn(6, 40).Wanted.commands.Length is 2
+	changed = Changed
+	turns = Command(Command.Turn(goal, changed), speed = speed)
+	commands = changed.Length is 0 then List(Command) else List(Command) + turns
+	gripping = goal.grip is not arm.drive.joints.grip
+	grips = gripping then List(Command) + Command(Command.Grip(goal.grip), speed = speed) else List(Command)
+	Motion(commands + grips, mode = Motion.ReplaceText)
+Changed Numbers
+	Start.Changed.Length is 0 and Aimed.Changed is (0, 1, 2)
+	for goal.Numbers
+		if index < Limits.GripIndex and value is not arm.drive.joints.Numbers(index)
+			index
+Foresee ControlState
+	Aimed.seconds > 1 and Aimed.seconds < 5
+	Start.Turn(6, 40).seconds > 0
+	submitted = arm.Submit(Wanted)
+	submitted is Error then ControlState(value, message = submitted.Name) else Follow(submitted)
+Follow(submitted SimulatedArm) ControlState
+	Start.Follow(SimulatedArm.Ready).seconds is 0
+	mutable future = submitted
+	mutable points = List(Vector3)
+	for (longestSeconds / Axis.Tick).Round
+		if future.IsResting is false
+			if index % dotSteps is 0
+				points = points + future.Hand
+			future = future.Step
+	ControlState(value, path = points, seconds = future.now - submitted.now)
+Move ControlState
+	Moving.arm.IsResting is false and Moving.message is ""
+	Start.Move is Start
+	if IsPending is false
+		return value
+	submitted = arm.Submit(Wanted)
+	submitted is Error then ControlState(value, message = submitted.Name) else ControlState(
+		value, arm = submitted, sent = goal, message = "")
+Stop ControlState
+	Moving.After(0.1).Stop.IsPending is false and Moving.After(0.1).Stop.arm.queue.IsEmpty
+	stopped = arm.Stopped
+	held = stopped.drive.targets
+	ControlState(value, arm = stopped, goal = held, sent = held, message = "Stopped", path = List(Vector3))
+Home ControlState
+	Aimed.Home.goal is Joints.Home and Aimed.Home.IsPending is false
+	Aim(Joints.Home, "")
+After(passed Number) ControlState
+	Start.After(0.03).arm.now.IsNearlyEqual(0.025) and Start.After(0.03).owed.IsNearlyEqual(0.005)
+	Start.After(5).arm.now.IsNearlyEqual(0.1)
+	mutable left = (owed + passed).Minimum(most)
+	mutable moved = arm
+	for (left / Axis.Tick + 0.0001).Floor
+		moved = moved.Step
+		left = left - Axis.Tick
+	isDone = moved.IsResting and IsPending is false
+	ControlState(value, arm = moved, owed = left.Maximum(0), path = isDone then List(Vector3) else path)
+State Text
+	Start.State is "Ready" and Moving.State is "Moving" and Failing.State is "Broken"
+	Aimed.State.StartsWith("Preview, ")
+	if arm.failure is not ""
+		return arm.failure
+	IsPending then "Preview, " + (seconds * 10).Round / 10 + " s" else arm.IsResting then "Ready" else "Moving"

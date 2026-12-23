@@ -1,0 +1,48 @@
+has kind = 0
+has offset = Vector3.Zero
+constant None = 0
+constant Flat = 1
+constant Lift = 2
+constant LiftDistance = 95
+constant slack = 0.028
+constant steepest = 0.05
+constant hand = Vector3(100, 0, 50)
+constant above = Ray(Vector3(100, 0, 1000), Vector3(0, 0, -1))
+constant front = Ray(Vector3(100, -1000, 150), Vector3.UnitY)
+Start(ray, point Vector3) Grab
+	Grab.Start(above, hand).kind is Flat
+	Grab.Start(front, hand).kind is Lift
+	Grab.Start(Ray(Vector3(500, 0, 1000), Vector3(0, 0, -1)), hand).kind is None
+	lifter = point + Vector3.UnitZ * LiftDistance
+	isLift = Grab.Hits(ray, lifter) and Grab.Miss(ray, lifter) < Grab.Miss(ray, point)
+	chosen = isLift then Lift else Grab.Hits(ray, point) then Flat else None
+	Grab(chosen, chosen is None then Vector3.Zero else point - Grab(chosen).Point(ray, point))
+Hits(ray, point Vector3) Boolean
+	Grab.Hits(above, hand)
+	Grab.Hits(above, Vector3(200, 0, 50)) is false
+	Grab.Miss(ray, point) < ray.origin.DistanceTo(point) * slack
+Miss(ray, point Vector3) Number
+	Grab.Miss(above, Vector3(103, 4, 0)).IsNearlyEqual(5, 0.0001)
+	(point - ray.origin).Cross(ray.direction.Normalize).Length
+Move(ray, point Vector3) Vector3
+	Grab.Start(above, Vector3(110, 0, 50)).Move(above, hand).DistanceTo(Vector3(110, 0, 50)) < 0.001
+	Grab(Lift).Move(front, hand).DistanceTo(Vector3(100, 0, 150)) < 0.001
+	Grab(None).Move(front, hand) is hand
+	kind is None then point else Point(ray, point) + offset
+Point(ray, point Vector3) Vector3
+	Grab(Flat).Point(above, hand) is hand
+	Grab(Flat).Point(front, hand) is hand
+	Grab(Lift).Point(above, hand) is hand
+	kind is Lift then Rise(ray, point) else Slide(ray, point)
+Slide(ray, point Vector3) Vector3
+	Grab.Slide(Ray(Vector3(0, 0, 100), Vector3(1, 0, -1)), Vector3(0, 0, 50)).DistanceTo(Vector3(50, 0, 50)) < 0.001
+	isFlat = ray.direction.Normalize.Z.Absolute < steepest
+	isFlat or (point.Z - ray.origin.Z) * ray.direction.Z <= 0 then point else ray.Ground(point.Z)
+Rise(ray, point Vector3) Vector3
+	Grab.Rise(Ray(Vector3(0, -100, 0), Vector3(0, 1, 1)), Vector3.Zero).DistanceTo(Vector3(0, 0, 100)) < 0.001
+	along = ray.direction.Normalize
+	flat = along.Flat
+	if flat.Length < steepest
+		return point
+	distance = (point - ray.origin).Flat * flat / (flat * flat)
+	Vector3(point.X, point.Y, ray.origin.Z + along.Z * distance)

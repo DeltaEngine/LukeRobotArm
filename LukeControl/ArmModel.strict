@@ -1,0 +1,84 @@
+has joints
+has geometry = Geometry.Shipped
+constant Dark = 0
+constant Light = 1
+constant Accent = 2
+constant wristDrop = 80
+constant plateHeight = 40
+constant beam = 34
+constant railTop = 560
+constant footSize = Vector3(90, 90, plateHeight)
+constant tableRadius = 62
+constant columnSize = Vector3(44, 60, railTop)
+constant capSize = Vector3(54, 70, 14)
+constant armOneWidth = 56
+constant armTwoWidth = 48
+constant hingeSize = Vector3(32, 32, 40)
+constant jointSize = Vector3(28, 28, 36)
+constant rollSize = Vector3(22, 22, wristDrop)
+constant pivotSize = Vector3(30, 52, 24)
+constant turnerSize = Vector3(20, 20, 16)
+constant palmSize = Vector3(40, 76, 56)
+constant closedGap = 6
+constant gapPerPercent = 0.28
+constant fingerWidth = 18
+constant fingerDepth = 8
+constant Resting = ArmModel(Joints.Home)
+constant Raised = ArmModel(Joints(column = 185, pitch = -90))
+constant Bent = ArmModel(Joints(30, 60, 100, 40, 0, 20))
+Parts List(Part)
+	Resting.Parts.Length is 14
+	Standing + Arms + Gripper
+Body Matrix
+	ArmModel(Joints(90)).Body.Transform(Vector3.UnitX).DistanceTo(Vector3.UnitY) < 0.000001
+	Matrix.RotationZ(Degrees(joints.base))
+Height Number
+	Resting.Height.IsNearlyEqual(374.6538, 0.001)
+	geometry.Height(joints.column) + geometry.gripperHeight
+Elbow Matrix
+	Resting.Elbow.Transform(Vector3.Zero).X.IsNearlyEqual(172.311, 0.001)
+	Body * Matrix.Translation(Vector3(geometry.ArmOne(joints.column), 0, Height)) * Matrix.RotationZ(Degrees(joints.arm))
+Wrist Matrix
+	Bent.Wrist.Transform(Vector3.Zero).Z.IsNearlyEqual(Bent.Height, 0.001)
+	Elbow * Matrix.Translation(Vector3(geometry.ArmTwoLength, 0, 0)) * Matrix.RotationZ(Degrees(joints.roll))
+Holder Matrix
+	Raised.Holder.Transform(Vector3(0, 0, -100)).Z.IsNearlyEqual(Raised.Height - wristDrop, 0.001)
+	lowered = Matrix.Translation(Vector3(0, 0, -wristDrop)) * Part.Lean(joints.pitch)
+	Wrist * lowered * Matrix.RotationZ(Degrees(joints.yaw))
+Tip Vector3
+	Resting.Tip.DistanceTo(Kinematics.Stretched) < 0.001
+	Bent.Tip.DistanceTo(Kinematics(Geometry.Shipped).Forward(Bent.joints)) < 0.001
+	Holder.Transform(Vector3(0, 0, wristDrop - geometry.gripperHeight))
+Standing List(Part)
+	Resting.Standing.Length is 4
+	foot = Part(true, Matrix.Translation(Vector3(0, 0, plateHeight / 2)), footSize, Dark)
+	turning = geometry.baseHeight - plateHeight
+	table = Part(true, Body * Up(plateHeight + turning / 2), Vector3(tableRadius, tableRadius, turning), Accent)
+	rail = Body * Up(geometry.baseHeight) * Part.Lean(-Geometry.Tilt)
+	(foot, table, Part(false, rail * Up(railTop / 2), columnSize, Light), Part(false, rail * Up(railTop), capSize, Dark))
+Up(height Number) Matrix
+	ArmModel.Up(5).Transform(Vector3.Zero).Z is 5
+	Matrix.Translation(Vector3(0, 0, height))
+Arms List(Part)
+	Resting.Arms.Length is 5
+	start = geometry.ArmOne(joints.column) - geometry.armOneLength + (geometry.leadScrewDistance / 4)
+	reach = geometry.ArmOne(joints.column) - start
+	middle = Matrix.Translation(Vector3(start + reach / 2, 0, Height + beam / 2))
+	one = Part(false, Body * middle, Vector3(reach, armOneWidth, beam), Accent)
+	hinge = Part(true, Elbow * Up(beam / 2), hingeSize, Dark)
+	half = geometry.ArmTwoLength / 2
+	two = Part(false, Elbow * Matrix.Translation(Vector3(half, 0, -beam / 2)), Vector3(half * 2, armTwoWidth, beam), Light)
+	joint = Part(true, Elbow * Up(-beam / 2), jointSize, Light)
+	(one, hinge, two, joint, Part(true, Wrist * Up(-wristDrop / 2), rollSize, Dark))
+Gripper List(Part)
+	Resting.Gripper.Length is 5
+	turner = Part(true, Holder * Up(-turnerSize.Z), turnerSize, Dark)
+	palm = Part(false, Holder * Up(-turnerSize.Z - palmSize.Z / 2), palmSize, Accent)
+	(Part(false, Holder, pivotSize, Dark), turner, palm, Finger(1), Finger(-1))
+Finger(side Number) Part
+	Resting.Finger(1).place.Transform(Vector3.Zero).Y > 0 and Resting.Finger(-1).place.Transform(Vector3.Zero).Y < 0
+	ArmModel(Joints(grip = 100)).Finger(1).place.Transform(Vector3.Zero).Y.IsNearlyEqual(34, 0.001)
+	low = geometry.gripperHeight - wristDrop
+	length = low - turnerSize.Z - palmSize.Z
+	center = Vector3(0, side * (closedGap + joints.grip * gapPerPercent), length / 2 - low)
+	Part(false, Holder * Matrix.Translation(center), Vector3(fingerWidth, fingerDepth, length), Dark)
