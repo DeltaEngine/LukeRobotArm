@@ -31,7 +31,13 @@ Serve(client Number) FakeRobot slow
 	if raw is not Error and (IsLost is false or answered.IsLost is false)
 		ignore(Socket.Send(client, answered.Reply(raw).Written.Bytes))
 	Socket.Close(client)
+	if raw.StartsWith("POST")
+		logger.Log(Report(raw, answered.state))
 	answered
+Report(raw Text, robot RobotState) Text
+	FakeRobot(RobotState.Start).Report("POST /move HTTP/1.1\r\n\r\n{}", RobotState.Moving).EndsWith(" POST /move 200 {}")
+	answered = raw.Split(" HTTP").First + " " + robot.reply.status + " "
+	(Time.Now % Duration.Day.seconds) + " " + answered + raw.Split("\r\n\r\n").Last
 IsLost Boolean
 	FakeRobot(RobotState.Start).IsLost is false
 	FakeRobot(RobotState.Start.Lose("3")).IsLost and FakeRobot(RobotState.Start.Lose("3")).At(4).IsLost is false
