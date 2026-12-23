@@ -6,6 +6,7 @@ has percentage = 65
 has blocked = -1
 constant Still = (0, 0, 0, 0, 0, 0, 0)
 constant columnSpeed = 144.9
+constant slowestColumn = 19
 constant columnAcceleration = 600
 constant accelerationUnit = 100
 constant gripSteps = 23.08
@@ -31,9 +32,10 @@ Step Drive
 Fastest(index Number) Number
 	Going.Fastest(0).IsNearlyEqual(131.8359) and Standing.Fastest(1).IsNearlyEqual(85.69336)
 	Going.Fastest(2) is 144.9 and Going.Fastest(6).IsNearlyEqual(64.9913)
+	Drive(Going, percentage = 5).Fastest(2) is slowestColumn and Drive(Going, percentage = 20).Fastest(2).IsNearlyEqual(28.98)
 	share = percentage / 100
 	if index is Limits.ColumnIndex
-		return (columnSpeed * geometry.DcSpeedFactor * share).Maximum(0.1)
+		return (columnSpeed * geometry.DcSpeedFactor * share).Maximum(slowestColumn)
 	geometry.targetVelocitySteps * share / Steps(index)
 Acceleration(index Number) Number
 	Going.Acceleration(1).IsNearlyEqual(219.7266) and Going.Acceleration(2) is columnAcceleration

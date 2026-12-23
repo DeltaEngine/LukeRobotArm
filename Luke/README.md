@@ -26,6 +26,8 @@ Joints: `base`, `arm`, `roll`, `pitch` and `yaw` in degrees (j1 to j5), `column`
 - `ServoRange` holds the only copy of the joint limits. `GET /parameters` does not give them yet; when it does, the copy goes.
 - The limits are those of an arm that is not calibrated. A real arm stores its own, narrower ones: pass them to `Limits`.
 - The column speeds up with 600 mm/s², that is a guess. The firmware controls it by its measured position.
+- The column never drives slower than 19 mm/s, because its motor always gets a fifth of its power (dcMotor.cpp:111-112). Measured on one robot: 18 mm/s at 5 % and 20 mm/s at 10 %. Between 15 and 100 % it is not measured.
+- The simulated servos end exactly at their target. The wrist of the real robot ended 0.4 to 0.5 degrees before it at 5 % speed.
 - The base servo turns twice as fast as the base (motion.cpp:306-323), so the base is as fast as the arm.
 
 ## Out of reach
