@@ -136,6 +136,7 @@ const isStop = (payload: any) => payload.command === 'stop' || (payload.command 
 export function openHttp({ up, down, log, arm }: Events) {
   let isOpen = true;
   let isUp = false;
+  let lost = 0;
   let timer: ReturnType<typeof setTimeout>;
   let issuedStops = 0;
   let isSending = false;
@@ -205,10 +206,14 @@ export function openHttp({ up, down, log, arm }: Events) {
     try {
       last = await ask('/position', undefined, 'GET', false);
       await look();
+      lost = 0;
       report(true);
     } catch {
-      hasLimits = false;
-      report(false);
+      // A real robot sometimes takes seconds for one answer, so a single lost one means nothing.
+      if (++lost > 1 || !isUp) {
+        hasLimits = false;
+        report(false);
+      }
     }
     if (isOpen) timer = setTimeout(poll, POLL_MS);
   }

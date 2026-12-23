@@ -30,7 +30,7 @@ Most questions are asked by a client that is connected. In a state with `"token"
   `{"error": "..."}`. The page shows the text and never decides by it.
 - **Release.** The page offers it when `release_needed` is true, and shows `errors` before anybody presses it.
 - **Units.** Millimetres, degrees, percent. The column is `p`, the wrist `j3` to `j5`.
-- **Time.** The page waits 3 seconds for an answer.
+- **Time.** The page waits 3 seconds for an answer. It calls the robot lost after two calls in a row without one.
 
 ## One client at a time
 

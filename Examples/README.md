@@ -2,7 +2,7 @@
 
 **These programs were tried only against the simulated robot, never on a real arm. Start them slowly, with nobody near the arm and a hand at the power switch.** Every movement without its own speed runs at 30 percent. When a program did well on your arm, raise `speed` at the top of `lukepy/robot.py`.
 
-They use the HTTP API 4.0.0 of the robot (`http://ADDRESS/swagger`). The lengths of the arm always come from the robot (`GET /parameters`).
+They use the HTTP API 4.0.0 or 5.0.0 of the robot (`http://ADDRESS/swagger`). Since 5.0.0 only one client at a time can change something: the first movement connects, the end of the program lets go. The lengths of the arm always come from the robot (`GET /parameters`).
 
 | File | What it does | Needs |
 |---|---|---|

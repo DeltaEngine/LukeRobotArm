@@ -2,6 +2,7 @@
 """Tests against the fake robot on this computer: python test_examples.py 127.0.0.1:8147 [unittest options]
 Start it first in the top folder with: strict FakeRobot/FakeRobot.strict"""
 import math
+import socket
 import sys
 import unittest
 import urllib.request
@@ -9,6 +10,7 @@ import chess_moves
 import clean_table
 import pick_and_place
 import show_off
+from unittest import mock
 from lukepy import Luke, LukeError
 from lukepy.robot import joints, move
 
@@ -46,6 +48,40 @@ class LukePy(Robot):
 		self.robot.run([joints(j1=90), joints(j1=0, speed=60)])
 		speed = self.robot.position()["current_motion"]["command"]["speedPercentage"]
 		self.assertEqual(speed, SLOW)
+
+	def test_only_one_client_moves(self):
+		fake("next")
+		other = Luke(ADDRESS)
+		self.robot.move_robot_joints(j1=30)
+		self.assertTrue(self.robot.status()["yours"])
+		with self.assertRaisesRegex(LukeError, "In use for"):
+			other.grip(50)
+		other.stop()
+		self.assertTrue(other.status()["stopped"])
+		self.robot._ask("/release", {})
+		self.robot.disconnect()
+		other.grip(50)
+		self.assertTrue(other.status()["yours"])
+
+	def test_connects_again_after_a_restart(self):
+		fake("next")
+		self.robot.grip(50)
+		fake("reset")
+		fake("next")
+		self.robot.grip(40)
+		self.assertTrue(self.robot.status()["yours"])
+		self.robot.wait()
+		self.robot._leave()
+		self.assertFalse(self.robot.status()["connected"])
+
+	def test_takes_the_address_that_answers(self):
+		port = ADDRESS.partition(":")[2]
+		found = [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (place, int(port))) for place in ("192.0.2.2", "192.0.2.3", "127.0.0.1")]  # 192.0.2.* belongs to nobody
+		robot = Luke(f"luke.test:{port}")
+		look_up = socket.getaddrinfo
+		with mock.patch.object(socket, "getaddrinfo", lambda name, *rest: found if name == "luke.test" else look_up(name, *rest)):
+			self.assertIn("status", robot.status())
+		self.assertEqual(robot._place, ADDRESS)
 
 	def test_move_waits_and_arrives(self):
 		self.robot.move_robot_cartesian(200, 200, 100)

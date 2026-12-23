@@ -8,7 +8,7 @@ const { openHttp } = await import(new URL(process.argv[2] ?? '../src/robotHttp.t
 /** `delays` in ms per path, `lost` drops requests, `refuse` answers 400, `next` knows /stop and /connect. Commands take effect when they arrive. */
 async function robot({ delays = {}, arrives = 0, refuse = () => false, next = false }, use) {
   const taken = [];
-  const state = { lost: false, delays, stopped: false, errors: [], paths: [], token: '', given: 0, isTaken: false, tokens: [] };
+  const state = { downs: 0, lost: false, delays, stopped: false, errors: [], paths: [], token: '', given: 0, isTaken: false, tokens: [] };
   globalThis.fetch = async (url, { body, signal, method, headers }) => {
     const path = url.replace('/robot', '');
     const motion = body ? JSON.parse(body) : null;
@@ -44,7 +44,7 @@ async function robot({ delays = {}, arrives = 0, refuse = () => false, next = fa
     });
   };
   const lines = [];
-  const http = openHttp({ up() {}, down() {}, log: (line) => lines.push(line), arm: (next) => { state.arm = next; } });
+  const http = openHttp({ up() {}, down() { state.downs++; }, log: (line) => lines.push(line), arm: (next) => { state.arm = next; } });
   await wait(30);
   try { await use({ http, taken, state, lines }); } finally { http.close(); }
 }
@@ -84,6 +84,13 @@ const checks = {
     await wait(200);
     assert.equal(taken.length, 1);
     assert.ok(isStop(last(taken)));
+  }),
+  'one lost answer is no lost robot, two are': () => robot({}, async ({ http, state }) => {
+    state.lost = true;
+    await wait(1100);
+    assert.ok(http.isUp() && !state.downs);
+    await wait(1000);
+    assert.ok(!http.isUp() && state.downs === 1);
   }),
   'home is half the travel the robot names': () => robot({}, async ({ http, taken }) => {
     http.send({ command: 'home' });
