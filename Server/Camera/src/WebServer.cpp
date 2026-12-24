@@ -1,4 +1,5 @@
 #include "WebServer.h"
+#include "OwnNames.h"
 #include "OpenApi.h"
 #include <cmath>
 #include <cstring>
@@ -55,6 +56,7 @@ WebServer::WebServer(AsyncWebServer &server) : server(server) {}
 
 void WebServer::initialize()
 {
+	server.addHandler(new OwnNames({WiFi.getHostname()}));
 	updatePage.begin(server);
 	setupEndpoints();
 	server.begin();
