@@ -2,7 +2,7 @@
 #include <ESPAsyncWebServer.h>
 #include <ArduinoJson.h>
 #include <AsyncJson.h>
-#include <ElegantOTA.h>
+#include "UpdatePage.h"
 #include <Preferences.h>
 #include <atomic>
 #include "Vision.h"
@@ -18,6 +18,7 @@ public:
 private:
 	AsyncWebServer &server;
 	Preferences preferences;
+	UpdatePage updatePage;
 	std::atomic<bool> resetRequested{false};
 	void setupEndpoints();
 	void setupDocumentationEndpoints();

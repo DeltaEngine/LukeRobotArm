@@ -55,7 +55,7 @@ WebServer::WebServer(AsyncWebServer &server) : server(server) {}
 
 void WebServer::initialize()
 {
-	ElegantOTA.begin(&server);
+	updatePage.begin(server);
 	setupEndpoints();
 	server.begin();
 }
@@ -412,7 +412,7 @@ void WebServer::setExtrinsics(AsyncWebServerRequest *request, JsonVariant &json)
 
 void WebServer::loop()
 {
-	ElegantOTA.loop();
+	updatePage.loop();
 	if (resetRequested.exchange(false)) ESP.restart();
 }
 

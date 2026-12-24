@@ -40,6 +40,16 @@ it. With them it uses this network as long as it has not got one from a robot.
   from the robot needs [esp-hosted-firmware](https://github.com/esphome/esp-hosted-firmware) with ESP-NOW
   on that chip. Uploading this folder does not change the second chip.
 
+## Update without a cable
+
+Open http://vision-xxxxxx.local/update, choose `firmware.bin` and enter the update password. The first update sets the
+password, every later one asks for it. Forgotten: connect USB and send the line `clear update password` with 115200 baud.
+Without a browser (write letters outside of a-z and 0-9 in the password like in a web address, for example `%21`):
+
+```sh
+curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H "X-Update-Password: ..." http://vision-xxxxxx.local/update
+```
+
 ## Use
 
 Open http://vision-xxxxxx.local (the last six digits of the hardware address) for the description of the
@@ -52,5 +62,4 @@ What the module says without the web app is in `include/audio_phrases.h`. To cha
 
 ## Licence
 
-Apache License 2.0 like the whole repository. The libraries have their own, see [../THIRD-PARTY.md](../THIRD-PARTY.md),
-**ElegantOTA among them the AGPL-3.0**.
+Apache License 2.0 like the whole repository. The libraries have their own, see [../THIRD-PARTY.md](../THIRD-PARTY.md).
