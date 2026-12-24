@@ -10,6 +10,9 @@ Progress(part Number) Number
 	Trajectory.Progress(0.25) is 0.103515625
 	bounded = part.Clamp(0, 1)
 	bounded * bounded * bounded * (10 + bounded * (6 * bounded - quinticSlope))
+Travel Number
+	Sample.Travel is 80 and Trajectory(Vector3(385, 0, 137), Sample.command).Travel is 137
+	command.clearance.Maximum(start.Z)
 Point(part Number) Vector3
 	Sample.Point(0) is Vector3(100, 50, 20) and Sample.Point(1) is Vector3(300, 200, 10)
 	Sample.Point(0.25).Z is 80 and Sample.Point(0.5) is Vector3(200, 125, 80) and Sample.Point(0.75).Z is 80
@@ -17,16 +20,15 @@ Point(part Number) Vector3
 	flat = start.Lerp(command.target, Trajectory.Progress(part))
 	Vector3(flat.X, flat.Y, Height(part))
 Height(part Number) Number
+	Trajectory(Vector3(385, 0, 137), Sample.command).Height(0.5) is 137
 	Sample.Height(0.1) < 80 and Sample.Height(0.9) < 80 and Sample.Height(0.3) is 80
 	if part < lifting
-		return start.Z.Lerp(command.clearance, Trajectory.Progress(part / lifting))
-	if part > 1 - lifting
-		return command.clearance.Lerp(command.target.Z, Trajectory.Progress((part - 1 + lifting) / lifting))
-	command.clearance
+		return start.Z.Lerp(Travel, Trajectory.Progress(part / lifting))
+	falling = (part - 1 + lifting) / lifting
+	falling > 0 then Travel.Lerp(command.target.Z, Trajectory.Progress(falling)) else Travel
 Seconds Number
 	Sample.Seconds.IsNearlyEqual(5.846, 0.001)
 	Trajectory(Vector3(300, 200, 80), Sample.command).Seconds is 1.076
 	Trajectory(Vector3(300, 200, 10), Command(Sample.command, clearance = 10)).Seconds is 1
-	flat = (command.target - start).Flat.Length
-	path = flat + (command.clearance - start.Z).Absolute + (command.clearance - command.target.Z).Absolute
+	path = (command.target - start).Flat.Length + Travel * 2 - start.Z - command.target.Z
 	((path / command.speed * 1000).Floor / 1000).Maximum(shortestSeconds)

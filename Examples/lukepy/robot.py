@@ -157,7 +157,7 @@ def _answering(address, timeout):
 
 
 def move(x, y, z, clearance_z=None, speed=None):
-	"""To a place in mm. With clearance_z the hand is lifted to it first, so it must not be higher than that already."""
+	"""To a place in mm. With clearance_z the hand is lifted to it first. Robots with API 4 refuse it when the hand is higher already."""
 	kind = "move" if clearance_z is None else "trajectory"
 	return _command(kind, x=x, y=y, z=z, clearance_z=clearance_z, speedPercentage=speed)
 

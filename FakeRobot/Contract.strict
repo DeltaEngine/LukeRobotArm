@@ -5,7 +5,7 @@ constant grip = "{\"commands\":[{\"type\":\"grip\",\"percent\":50}]}"
 constant slow = "{\"commands\":[{\"type\":\"joints\",\"j1\":90,\"speedPercentage\":5}]}"
 constant resuming = "{\"mode\":\"resume\"}"
 constant contract = Contract(-1, Json(File(FakeRobot.Description).ReadText))
-constant shownPaths = (statusPath, "/position", parametersPath, "/swagger", "/swagger.json")
+constant shownPaths = (statusPath, positionPath, parametersPath, "/swagger", "/swagger.json")
 constant unknownPaths = ("/nothing", "/move", "/color", "/identify_gripper")
 constant refusedMoves = ("{}","{\"commands\":[]}", "{\"a\"", grip.Replace("50", "101"), grip.Replace("grip", "jump"), grip.Replace("50", "\"5\""), slow.Replace("90", "500"),"{\"commands\":[{\"type\":\"move\",\"x\":900,\"y\":0,\"z\":100}]}")
 constant refusedColors = ("{}", "{\"r\":1}", "{\"r\":256,\"g\":0,\"b\":0}", "{\"mode\":\"off\"}")
@@ -20,6 +20,11 @@ constant refused = 400
 constant conflict = 409
 constant queueSize = 16
 constant lostSeconds = 1.2
+constant requestField = "requestBody"
+constant exampleField = "example"
+constant positionPath = "/position"
+constant currentField = "current_motion"
+constant exampleSeconds = 22
 constant stallSeconds = 4
 constant Post = "POST"
 constant get = "GET"
@@ -46,7 +51,7 @@ Problems Texts slow
 	contract.Problems.Length > 0
 	if Restart is not Fine
 		return List(Text) + "no fake robot on port " + port
-	found = Described + Listed + Refuse(MovePath, refusedMoves) + Refuse("/color", refusedColors)
+	found = Described + Listed + Refuse(MovePath, refusedMoves) + Refuse("/color", refusedColors) + Example
 	found + Refuse(parametersPath, refusedValues) + Busy + Full + Failed + Lost + Halted + AgreedAnswers(value).Problems
 Ask(method Text, path Text, body = "") HttpResponse slow
 	contract.Ask("GET", statusPath).status is 0
@@ -76,7 +81,7 @@ Describe(path Text, method Text) Texts slow
 	contract.Describe(statusPath, "get") is (List(Text) + "get /status gives 0, not in the description")
 	ignore(Restart)
 	operation = description(pathsField)(path)(method)
-	response = Ask(method.Upper, path, operation("requestBody")(contentField)(HttpReply.Json)("example").text)
+	response = Ask(method.Upper, path, operation(requestField)(contentField)(HttpReply.Json)(exampleField).text)
 	replies = operation("responses")(response.status to Text)
 	place = method + " " + path
 	if replies.text is ""
@@ -107,9 +112,19 @@ Busy Texts slow
 	contract.Busy.Length is 4
 	ignore(Restart)
 	started = Expect(Fine, Post, MovePath, slow) + Expect(conflict, Post, parametersPath, raising)
-	isMoving = Json(Ask(get, "/position").body)("current_motion")("command")("j1") to Text is "90"
+	isMoving = Json(Ask(get, positionPath).body)(currentField)("command")("j1") to Text is "90"
 	shown = isMoving then List(Text) else List(Text) + "/position does not show the running motion"
 	started + shown + Expect(conflict, Post, MovePath, resuming)
+Example Texts slow
+	contract.Example.Length is 3
+	ignore(Restart)
+	content = description(pathsField)(MovePath)("post")(requestField)(contentField)(HttpReply.Json)
+	started = Expect(Fine, Post, MovePath, content(exampleField).text)
+	Process.Wait(exampleSeconds)
+	state = Json(Ask(get, statusPath).body)
+	left = Json(Ask(get, positionPath).body)
+	isDone = state("errors").Elements.Length is 0 and left(currentField).text is "null"
+	started + (isDone then List(Text) else List(Text) + "the example does not run from the home pose")
 Full Texts slow
 	contract.Full.Length is queueSize + 2
 	ignore(Restart)

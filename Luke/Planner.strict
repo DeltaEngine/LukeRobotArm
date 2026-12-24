@@ -11,7 +11,7 @@ After(command) Planner
 	Ready.After(Command.Grip(40)).joints.grip is 40
 	Ready.After(Command(Command.Grip(40), speed = 0)) is Error("speedPercentage must be 1..100 percent")
 	Ready.After(Command.Grip(101)) is Error("percent must be 0 (closed) to 100 (open)")
-	Ready.After(Command.Trajectory(above, 80)) is Error("clearance_z must be at least target z")
+	Ready.After(Command.Trajectory(above, 80)) is Error("clearance_z 80 must be at least target z 100")
 	Ready.After(Command.Trajectory(above, 150)).joints.arm > 0
 	if command.speed < 1 or command.speed > 100
 		return Error("speedPercentage must be 1..100 percent")
@@ -45,7 +45,7 @@ Follow(command) Planner
 	Ready.Follow(Command.Trajectory(Vector3(-300, 100, 100), 150)).joints.column.IsNearlyEqual(129.548, 0.01)
 	Ready.Follow(Command.Trajectory(Vector3(300, 100, 100), 400)) is Error(Outside)
 	if command.clearance < command.target.Z
-		return Error("clearance_z must be at least target z")
+		return Error("clearance_z " + command.clearance + " must be at least target z " + command.target.Z)
 	path = Trajectory(Position, command)
 	mutable planned = value
 	for pathSamples

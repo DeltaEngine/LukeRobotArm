@@ -111,10 +111,14 @@ class LukePy(Robot):
 		with self.assertRaisesRegex(LukeError, "/move"):
 			self.robot.move_robot_cartesian(900, 0, 0)
 
-	def test_too_low_clearance_fails_the_motion(self):
+	def test_a_hand_above_the_clearance_travels_at_its_height(self):
 		self.robot.run([move(300, 100, 0, clearance_z=60)], "Low")
-		with self.assertRaisesRegex(LukeError, "clearance_z below current z"):
-			self.robot.wait(5)
+		self.robot.wait(20)
+		self.assertAlmostEqual(self.robot.position()["cartesian_mm"]["z"], 0, delta=2)
+
+	def test_clearance_below_the_target_names_both_heights(self):
+		with self.assertRaisesRegex(LukeError, "clearance_z 60 must be at least target z 90"):
+			self.robot.run([move(300, 100, 90, clearance_z=60)], "Low")
 
 	def test_failed_motion_ends_the_wait(self):
 		fake("stall")

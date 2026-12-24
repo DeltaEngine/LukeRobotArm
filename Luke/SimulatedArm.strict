@@ -69,6 +69,7 @@ IsResting Boolean
 After(seconds Number) SimulatedArm
 	Ready.After(1).now.IsNearlyEqual(1)
 	Ready.Submit(Reaching).After(5).IsResting
+	Ready.Submit(Lowering).After(1).Hand.Z > 130 and Ready.Submit(Lowering).After(1).failure is ""
 	Ready.Submit(Reaching).After(5).Hand.DistanceTo(away) < 0.01
 	Bending.Submit(Nudging).After(2).Hand.DistanceTo(near) < 0.01
 	failing.failure is "Reach failed: move command stalled before reaching target"
@@ -81,22 +82,16 @@ Hand Vector3
 	Current.Position
 Step SimulatedArm
 	Ready.Step.now is Axis.Tick
-	Ready.Submit(Lowering).Step.failure is "Low failed: Trajectory start unknown or clearance_z below current z"
+	Ready.Submit(Lowering).Step.failure is ""
 	moved = SimulatedArm(value, drive = drive.Step, now = now + Axis.Tick)
 	if queue.IsEmpty or queue.isFailed
 		return moved
-	begun = moved.Begun
-	if begun is Error
-		return moved.Failed(begun.Name)
-	next = begun.Led
+	next = moved.Begun.Led
 	next is Error then moved.Failed(next.Name) else next.Judged
 Begun SimulatedArm
 	Ready.Submit(Reaching).Begun.started is 0
-	Ready.Submit(Lowering).Begun is Error("Trajectory start unknown or clearance_z below current z")
 	if started >= 0
 		return value
-	if queue.Active.type is Command.TrajectoryText and queue.Active.clearance < Hand.Z
-		return Error("Trajectory start unknown or clearance_z below current z")
 	SimulatedArm(value, origin = Hand, started = now, settled = 0, progressed = now, closest = 1 / 0)
 Part Number
 	Ready.Submit(Reaching).Begun.Part is 1
