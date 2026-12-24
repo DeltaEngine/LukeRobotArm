@@ -42,18 +42,22 @@ it. With them it uses this network as long as it has not got one from a robot.
 
 ## Update without a cable
 
-Open http://vision-xxxxxx.local/update, choose `firmware.bin` and enter the update password. The first update sets the
-password, every later one asks for it. Forgotten: connect USB and send the line `clear update password` with 115200 baud.
-Without a browser (write letters outside of a-z and 0-9 in the password like in a web address, for example `%21`):
+Open http://vision-xxxxxx.local/update and choose `firmware.bin`. This is refused while somebody else is connected.
+Without a browser:
 
 ```sh
-curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H "X-Update-Password: ..." http://vision-xxxxxx.local/update
+token=$(curl -s -X POST http://vision-xxxxxx.local/connect | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')
+curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H "Authorization: Bearer $token" http://vision-xxxxxx.local/update
 ```
 
 ## Use
 
 Open http://vision-xxxxxx.local (the last six digits of the hardware address) for the description of the
 API. The picture is on port 81.
+
+Everybody may look, but only one client at a time can change something: `POST /connect` gives a token for the header
+`Authorization: Bearer <token>`, as on the robot. This connection is separate from the one of the robot. Voice commands
+connect to the robot by themselves and let go when the arm has arrived.
 
 ## The voice
 

@@ -40,7 +40,10 @@ void RobotCommands::task(void *param)
 	RobotCommands *self = static_cast<RobotCommands *>(param);
 	VoiceCommand command;
 	while (true)
-		if (xQueueReceive(self->queue, &command, portMAX_DELAY) == pdTRUE) self->execute(command);
+		if (xQueueReceive(self->queue, &command, self->token.length() ? pdMS_TO_TICKS(1000) : portMAX_DELAY) == pdTRUE)
+			self->execute(command);
+		else
+			self->disconnectWhenDone();
 }
 
 void RobotCommands::execute(VoiceCommand command)
@@ -133,7 +136,7 @@ RobotCommands::PoseStatus RobotCommands::readPose(Pose &pose, bool &moving)
 			pose.base = motor["angle"] | NAN;
 		else if (motor["name"] == "Gripper")
 			pose.grip = motor["percent"] | NAN;
-	moving = !document["current_motion"].isNull();
+	moving = !document["current_motion"].isNull() && document["current_motion"]["state"] != "Failed";
 	size_t motors = document["motors"].as<JsonArray>().size();
 	if (motors == 0 || isnan(pose.x) || isnan(pose.y) || isnan(pose.z) ||
 		(pose.x == 0 && pose.y == 0 && pose.z == 0))
@@ -154,17 +157,52 @@ RobotCommands::PoseStatus RobotCommands::readStartPose(Pose &pose)
 	return status;
 }
 
+int RobotCommands::post(const char *path, const String &body, String &answer)
+{
+	HTTPClient http;
+	http.begin(robotUrl(path));
+	http.addHeader("Content-Type", "application/json");
+	if (token.length()) http.addHeader("Authorization", "Bearer " + token);
+	http.setTimeout(3000);
+	const int code = http.POST(body);
+	answer = http.getString();
+	http.end();
+	return code;
+}
+
+// False while somebody else is connected
+bool RobotCommands::connect()
+{
+	if (token.length() || isOldRobot) return true;
+	String answer;
+	const int code = post("/connect", "", answer);
+	JsonDocument document;
+	if (code == 200 && !deserializeJson(document, answer)) token = document["token"] | "";
+	isOldRobot = code == 404;
+	return code == 200 || isOldRobot;
+}
+
+void RobotCommands::disconnectWhenDone()
+{
+	Pose pose;
+	bool moving = false;
+	if (readPose(pose, moving) == PoseStatus::Unreachable || moving) return;
+	String answer;
+	post("/disconnect", "", answer);
+	token = "";
+}
+
 bool RobotCommands::sendMotion(JsonDocument &motion)
 {
-	String body;
+	String body, response;
 	serializeJson(motion, body);
-	HTTPClient http;
-	http.begin(robotUrl("/move"));
-	http.addHeader("Content-Type", "application/json");
-	http.setTimeout(3000);
-	int code = http.POST(body);
-	String response = http.getString();
-	http.end();
+	int code = connect() ? post("/move", body, response) : 409;
+	if (code == 401)
+	{
+		token = "";
+		isOldRobot = false;
+		code = connect() ? post("/move", body, response) : 409;
+	}
 	DebugPrint("RobotCommands: POST /move %s -> HTTP %d %s\n", body.c_str(), code, response.c_str());
 	if (code == 200) return true;
 	speaker.speakPhrase("move_failed");
@@ -237,12 +275,24 @@ void RobotCommands::grip(const char *reply, float percent)
 	sendMotion(motion);
 }
 
+// /disconnect halts what the voice has started, /stop halts everything else. An older robot knows neither:
 // "replace" cancels the running and queued motions. Its one command must not move the arm, so it sets the gripper
 // to its measured opening, or the base to its measured angle without a gripper; never a reported xyz. Luke also
 // stops listening (Listener::handle), so he says that even when there was no arm to stop.
 void RobotCommands::stop()
 {
 	speaker.speakPhrase("stopping");
+	hasLastTarget = false;
+	if (wifi.robotIP != IPAddress(0, 0, 0, 0))
+	{
+		String answer;
+		const bool ended = token.length() && post("/disconnect", "", answer) == 200;
+		token = "";
+		if (ended) return;
+		const int code = post("/stop", "", answer);
+		if (code == 200) return;
+		isOldRobot = code == 404;
+	}
 	Pose pose;
 	bool moving = false;
 	PoseStatus status = readPose(pose, moving);
@@ -264,7 +314,6 @@ void RobotCommands::stop()
 		hold["j1"] = pose.base;
 	}
 	sendMotion(motion);
-	hasLastTarget = false;
 }
 
 void RobotCommands::storePose(const char *key, const char *reply)

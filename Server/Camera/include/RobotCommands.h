@@ -4,7 +4,7 @@
 #include "Listener.h"
 
 // Carries out voice commands: speaks the reply and moves the robot through its HTTP API (GET /position,
-// POST /move on wifi.robotIP). Positions taught by voice are kept in Preferences ("voice"), so they survive restarts.
+// POST /connect, /move and /disconnect on wifi.robotIP). Positions taught by voice are kept in Preferences ("voice"), so they survive restarts.
 class RobotCommands
 {
 public:
@@ -31,6 +31,13 @@ private:
 	PoseStatus readPose(Pose &pose, bool &moving);
 	PoseStatus readStartPose(Pose &pose);
 	static void sayProblem(PoseStatus status);
+	// Only one client at a time moves the robot. The voice connects for a command and lets go when the arm has arrived.
+	String token;
+	// It answers 404 to /connect and /stop and needs no token
+	bool isOldRobot = false;
+	int post(const char *path, const String &body, String &answer);
+	bool connect();
+	void disconnectWhenDone();
 	bool sendMotion(JsonDocument &motion);
 	void moveBy(const char *reply, float dx, float dy, float dz);
 	void rotateBy(float degrees);

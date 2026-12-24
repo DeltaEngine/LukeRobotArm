@@ -54,9 +54,18 @@ static bool numberInRange(JsonVariant value, float minimum, float maximum)
 
 WebServer::WebServer(AsyncWebServer &server) : server(server) {}
 
+// The robot pairs without a token. It is no web page, and its call has a body: without one /register clears everything.
+static bool needsToken(AsyncWebServerRequest *request)
+{
+	if (request->url() == "/register") return !request->contentLength() || request->hasHeader("Origin");
+	return request->method() != AsyncWebRequestMethod::HTTP_GET || request->url() == "/speak";
+}
+
 void WebServer::initialize()
 {
 	server.addHandler(new OwnNames({WiFi.getHostname()}));
+	connection = new Connection(server, {needsToken, [this]() { return updatePage.running(); }, nullptr});
+	server.addHandler(connection);
 	updatePage.begin(server);
 	setupEndpoints();
 	server.begin();
@@ -415,6 +424,7 @@ void WebServer::setExtrinsics(AsyncWebServerRequest *request, JsonVariant &json)
 void WebServer::loop()
 {
 	updatePage.loop();
+	connection->loop();
 	if (resetRequested.exchange(false)) ESP.restart();
 }
 

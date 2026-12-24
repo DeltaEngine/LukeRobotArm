@@ -1,4 +1,5 @@
 #include "Vision.h"
+#include "StreamDoor.h"
 #include "WebServer.h"
 #include "debug.h"
 
@@ -19,9 +20,16 @@ static esp_err_t stream_handler(httpd_req_t *req)
 {
   esp_err_t res = ESP_OK;
   char part_buf[128];
+  String page;
+  if (!openStream(req, page))
+    return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Only this module and lukerobotarm.com show the pictures");
   res = httpd_resp_set_type(req, _STREAM_CONTENT_TYPE);
   if (res != ESP_OK) return res;
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+  if (page.length())
+	{
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", page.c_str());
+    httpd_resp_set_hdr(req, "Vary", "Origin");
+  }
   httpd_resp_set_hdr(req, "Cache-Control", "no-store, no-cache, must-revalidate");
   uint32_t last_frame_time = 0;
   while (true)

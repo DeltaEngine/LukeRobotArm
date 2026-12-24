@@ -2,6 +2,7 @@
 #include <ESPAsyncWebServer.h>
 #include <ArduinoJson.h>
 #include <AsyncJson.h>
+#include "Connection.h"
 #include "UpdatePage.h"
 #include <Preferences.h>
 #include <atomic>
@@ -19,6 +20,7 @@ private:
 	AsyncWebServer &server;
 	Preferences preferences;
 	UpdatePage updatePage;
+	Connection *connection = nullptr;
 	std::atomic<bool> resetRequested{false};
 	void setupEndpoints();
 	void setupDocumentationEndpoints();

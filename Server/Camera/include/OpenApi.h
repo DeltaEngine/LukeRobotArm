@@ -4,12 +4,94 @@ static const char openApiJSON[] = R"OPENAPI({
   "openapi": "3.0.3",
   "info": {
     "title": "Luke Vision API",
-    "version": "1.0.0",
-    "description": "Vision LEDs, pairing, calibration, audio subsystem and USB camera diagnostics. GET /status uses port 80. MJPEG stream uses port 81 at /. Robot settings use robot GET/POST /parameters."
+    "version": "2.0.0",
+    "description": "Everybody may read. Only one client at a time can change something: `/connect` gives it a token for the header `Authorization: Bearer <token>`. On this page press Authorize and enter the token. The robot pairs without one.\n\nVision LEDs, pairing, calibration, audio subsystem and USB camera diagnostics. GET /status uses port 80. MJPEG stream uses port 81 at /. Robot settings use robot GET/POST /parameters."
   },
   "paths": {
+    "/connect": {
+      "post": {
+        "tags": [
+          "methods"
+        ],
+        "summary": "Begin to use the module",
+        "description": "Only one client at a time. The connection ends with /disconnect, 5 minutes after the last call with the token and at every restart. A running update keeps it. Calling it again with the token gives the same token.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "halt_after": { "type": "integer", "minimum": 3, "maximum": 300, "description": "For the robot. Nothing moves here, so it has no effect." }
+                }
+              },
+              "example": { "halt_after": 10 }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "The body is wrong."
+          },
+          "200": {
+            "description": "Connected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["token", "expires_after_seconds", "halt_after"],
+                  "properties": {
+                    "token": { "type": "string", "description": "32 letters and digits. Keep it out of addresses and logs." },
+                    "expires_after_seconds": { "type": "integer", "example": 300 },
+                    "halt_after": { "type": "integer", "example": 10, "description": "0: never." }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The call comes from a web page that may not use the module."
+          },
+          "409": {
+            "description": "Somebody else is connected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["error", "in_use_seconds"],
+                  "properties": {
+                    "error": { "type": "string" },
+                    "in_use_seconds": { "type": "integer" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/disconnect": {
+      "post": {
+        "security": [{ "token": [] }],
+        "tags": [
+          "methods"
+        ],
+        "summary": "End the use of the module",
+        "description": "The module is free for the next client at once.",
+        "responses": {
+          "200": {
+            "description": "Disconnected."
+          },
+          "401": {
+            "description": "The token is missing or no longer valid."
+          }
+        }
+      }
+    },
     "/beep": {
       "post": {
+        "security": [{ "token": [] }],
         "tags": [
           "methods"
         ],
@@ -32,6 +114,7 @@ static const char openApiJSON[] = R"OPENAPI({
     },
     "/speak": {
       "get": {
+        "security": [{ "token": [] }],
         "tags": [
           "methods"
         ],
@@ -136,6 +219,7 @@ static const char openApiJSON[] = R"OPENAPI({
     },
     "/play_audio": {
       "post": {
+        "security": [{ "token": [] }],
         "tags": [
           "methods"
         ],
@@ -189,6 +273,7 @@ static const char openApiJSON[] = R"OPENAPI({
         }
       },
       "post": {
+        "security": [{ "token": [] }],
         "tags": [
           "methods"
         ],
@@ -233,6 +318,7 @@ static const char openApiJSON[] = R"OPENAPI({
     },
     "/color": {
       "post": {
+        "security": [{ "token": [] }],
         "responses": {
           "200": {
             "description": "Color command issued. Response body is empty."
@@ -356,6 +442,7 @@ static const char openApiJSON[] = R"OPENAPI({
         }
       },
       "post": {
+        "security": [{ "token": [] }],
         "tags": [
           "methods"
         ],
@@ -541,6 +628,7 @@ static const char openApiJSON[] = R"OPENAPI({
     },
     "/register": {
       "post": {
+        "security": [{ "token": [] }],
         "tags": [
           "methods"
         ],
@@ -771,6 +859,9 @@ static const char openApiJSON[] = R"OPENAPI({
     }
   },
   "components": {
+    "securitySchemes": {
+      "token": { "type": "http", "scheme": "bearer", "description": "The token from /connect" }
+    },
     "schemas": {
       "VoiceState": {
         "type": "object",
