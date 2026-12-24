@@ -49,6 +49,17 @@ token=$(curl -s -X POST http://luke.local/connect | sed 's/.*"token":"\([0-9a-f]
 curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H "Authorization: Bearer $token" http://luke.local/update
 ```
 
+## Reset button
+
+| Press | What happens |
+|---|---|
+| Short | The arm halts, a stop or an error is taken back and the connection is free for the next client. If the column had stalled or the arm waits for `/release` after a restart, it moves now like after `/release`. While the robot finds its positions after a start, a short press does nothing |
+| 3 seconds | The robot restarts, the light turns blue. It finds its positions again after you let go |
+| Keep holding | 5 seconds after the restart the light turns purple. Let go now and all settings are deleted: Wi-Fi, calibration, parameters and pairing. The firmware stays. The robot then opens its own network again and calibrates all axes at the next start |
+
+If you hold it more than 15 seconds after the restart, nothing is deleted. Do not hold it while you connect the power: the
+chip then waits for an upload over USB and does not start.
+
 ## Use
 
 Open http://luke.local for the description of the API, `/swagger.json` is the same for programs. The

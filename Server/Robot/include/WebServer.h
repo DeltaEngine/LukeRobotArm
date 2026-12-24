@@ -13,6 +13,7 @@ public:
 	WebServer(lukeRobot::Luke &luke, AsyncWebServer &server);
 	void initialize();
 	void loop();
+	void resetByButton();
 	void addJsonHandler(const char *uri, ArJsonRequestHandlerFunction callback);
 
 private:

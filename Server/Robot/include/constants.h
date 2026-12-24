@@ -11,6 +11,7 @@ namespace Constants
 	constexpr uint8_t GRIP_INDEX = 5;
 	namespace Pins
 	{
+		constexpr uint8_t RESET_BUTTON = 0;
 		constexpr uint8_t PCB_POWER_LED = 8;
 		constexpr uint8_t MOTOR_DIRECTION = 1;
 		constexpr uint8_t MOTOR_PWM = 2;

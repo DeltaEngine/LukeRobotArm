@@ -1,5 +1,6 @@
 #include "debug.h"
 #include "setup.h"
+#include "ResetButton.h"
 #include "constants.h"
 #include "WebServer.h"
 #include <Arduino.h>
@@ -21,6 +22,7 @@ void setup()
 	DebugPrint("setup: serial ready\n");
 	luke.setupLEDS();
 	DebugPrint("setup: leds\n");
+	setupResetButton();
 	setupWiFi();
 	DebugPrint("setup: wifi done\n");
 	setupWebServer();

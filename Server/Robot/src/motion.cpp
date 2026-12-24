@@ -76,6 +76,19 @@ namespace lukeRobot
 		return result;
 	}
 
+	// Halts, forgets all motions and takes back a stop or an error. An error that is still there comes back at once.
+	void Luke::resetError()
+	{
+		cancel();
+		release();
+		if (!_motionMutex || !initialized() || stopped()) return;
+		xSemaphoreTake(_motionMutex, portMAX_DELAY);
+		lastError[0] = 0;
+		_replacePending = true;
+		ledStrip(255, 255, 255);
+		xSemaphoreGive(_motionMutex);
+	}
+
 	MotionResult Luke::execute(const Motion &motion, MotionMode mode)
 	{
 		MotionResult result;

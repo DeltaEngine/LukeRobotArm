@@ -27,6 +27,8 @@ public:
 	void handleRequest(AsyncWebServerRequest *request) override;
 	void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t length, size_t index, size_t total) override;
 	void loop();
+	// Ends the connection of any client, for the button on the device.
+	void drop();
 	void show(AsyncWebServerRequest *request, JsonObject status);
 
 private:

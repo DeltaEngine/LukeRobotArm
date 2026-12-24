@@ -189,6 +189,12 @@ void Connection::end()
 	if (_device.halt) _device.halt();
 }
 
+void Connection::drop()
+{
+	Locked locked(_lock);
+	if (_token.length()) end();
+}
+
 void Connection::loop()
 {
 	if (millis() - _lastLook < 1000) return;

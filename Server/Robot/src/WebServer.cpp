@@ -556,6 +556,13 @@ void WebServer::loop()
 	connection->loop();
 }
 
+void WebServer::resetByButton()
+{
+	Serial.println("Reset button: error and connection");
+	if (connection) connection->drop();
+	luke.resetError();
+}
+
 void WebServer::sendParameters(AsyncWebServerRequest *request)
 {
 	JsonDocument document;

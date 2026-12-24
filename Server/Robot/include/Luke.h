@@ -64,6 +64,7 @@ namespace lukeRobot
 		void updateEnded();
 		void cancel();
 		MotionResult release();
+		void resetError();
 		bool needsRelease() const
 		{
 			return stopped() || _dcMotor.stalled;
