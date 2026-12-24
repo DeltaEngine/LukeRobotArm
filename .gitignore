@@ -27,3 +27,4 @@ nunit-*.xml
 */.pio
 
 __pycache__/
+/Server/.vscode
