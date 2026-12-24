@@ -6,6 +6,7 @@ has gap = 1
 has waiting = 0
 has orders = 0
 has order = ""
+has program = Program.Empty
 has isRobot = false
 has isLost = false
 has isBusy = false
@@ -67,7 +68,7 @@ Settle Session
 Held(note Text) Session
 	Moving.Held("a").control.goal.base is 12 and Moving.Held("a").control.message is "a"
 	aimed = ControlState(control, goal = latest, sent = latest, message = note)
-	Session(value, control = ControlState(aimed, path = List(Vector3)))
+	Session(value, control = ControlState(aimed, foreseen = Foresight.None, program = Program.Empty))
 Shown Session
 	Session(halfway, passed = 0.5).Shown.control.arm.drive.joints.base is 15
 	share = (passed / gap).Minimum(1)
@@ -108,6 +109,12 @@ Stop Session
 	Moving.Stop.isOurs is false and Moving.Stop.control.goal.base is 12 and Moving.Stop.control.IsPending is false
 	Session(Start, control = ControlState.Moving).Stop.control.arm.queue.IsEmpty
 	isRobot then Session(value, isOurs = false, waiting = 0).Held("") else Session(value, control = control.Stop)
+Record Session
+	Start.Record.program.Poses is 1 and Aimed.Record.program.End(SimulatedArm.Home).arm is 60
+	Session(Start, program = Program.Filled).Record.control.message is Program.Full
+	added = program.Add(control.goal, control.speed)
+	added is Error then Session(value, control = ControlState(control, message = added.Name)) else Session(
+		value, program = added)
 State Text
 	Start.State is "Ready" and Joined.State is "Ready" and Sent.State is "Moving" and Moving.State is "Moving"
 	Session(Joined, isLost = true).State is Lost and Aimed.State.StartsWith("Preview")

@@ -24,6 +24,9 @@
 			label input { grid-column: 1 / 3; width: 100%; height: 26px; margin: 0; accent-color: var(--mark); }
 			small { color: var(--dim); }
 			#places { color: var(--dim); font-variant-numeric: tabular-nums; margin-top: 8px; }
+			#steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--text); }
+			#Poses { flex: 1 0 100%; }
+			#steps button { flex: 1; }
 			#buttons { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 			button { font: inherit; min-height: 44px; color: var(--text); background: #232a32; border: 1px solid #39434f; border-radius: 8px; cursor: pointer; }
 			#buttons button { grid-column: span 2; }
@@ -37,7 +40,10 @@
 				aside { border-left: 0; border-top: 1px solid var(--line); }
 				#joints { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; align-content: start; }
 				#places { grid-column: 1 / 3; }
-				#buttons { order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
+				#steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--text); }
+			#Poses { flex: 1 0 100%; }
+			#steps button { flex: 1; }
+			#buttons { order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
 			}
 		</style>
 	</head>
@@ -45,11 +51,11 @@
 		<div id="stage">
 			<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
 			<div id="top"><div id="State">Loading</div><div id="Message"></div><div id="Robot"></div><button id="Release" hidden>Release</button></div>
-			<div id="Order" hidden></div>
+			<div id="Order" hidden></div><div id="Program" hidden></div>
 			<button data-click="View">Reset view</button>
 		</div>
 		<aside>
-			<div id="joints"><div id="places"><div id="Source"></div><div>Hand: <span id="Hand"></span></div><div>Goal: <span id="Goal"></span></div></div></div>
+			<div id="joints"><div id="places"><div id="steps"><span id="Poses"></span><button data-click="Add">Add pose</button><button data-click="Undo">Undo</button><button data-click="Clear">Clear</button><button data-click="Play">Preview all</button></div><div id="Source"></div><div>Hand: <span id="Hand"></span></div><div>Goal: <span id="Goal"></span></div></div></div>
 			<div id="buttons">
 				<button data-click="Move" id="Move">Move</button><button data-click="Stop" id="Stop">Stop</button>
 				<button data-click="Home">Home</button><button data-click="Open">Open</button><button data-click="Close">Close</button>
@@ -57,6 +63,7 @@
 		</aside>
 		<script>
 			const canvas = document.getElementById("canvas");
+			var Module = { canvas, onAbort: reason => failed("Error: " + reason) };
 			const send = (name, value) => {
 				const lines = (Module.pageClicked ||= []);
 				if (value === undefined) return lines.push(name);
@@ -108,12 +115,16 @@
 			document.getElementById("Stop").addEventListener("click", () => tell({ command: "stop" }));
 			document.getElementById("Release").onclick = () => tell({ command: "release" });
 			tell({ isReady: true });
+			// The program stays in this browser. It is only shown after a reload, never started by itself.
+			const program = document.getElementById("Program"), key = "luke-program";
+			const saved = localStorage.getItem(key);
+			if (saved) send("Program", saved);
+			new MutationObserver(() => localStorage.setItem(key, program.textContent)).observe(program, { childList: true });
 			const failed = text => {
 				const bar = document.getElementById("error") ?? document.body.appendChild(Object.assign(document.createElement("div"), { id: "error" }));
 				bar.textContent = text;
 			};
 			window.addEventListener("error", event => failed(event.message));
-			var Module = { canvas, onAbort: reason => failed("Error: " + reason) };
 		</script>
 		{{{ SCRIPT }}}
 	</body>

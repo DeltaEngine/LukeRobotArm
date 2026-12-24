@@ -1,0 +1,16 @@
+has Path List(Vector3)
+has Seconds = 0
+constant None = Foresight(List(Vector3))
+constant longestSeconds = 120
+constant dotSeconds = 0.1
+Of(submitted SimulatedArm) Foresight
+	Foresight.Of(SimulatedArm.Ready).Seconds is 0
+	Foresight.Of(SimulatedArm.Ready.Submit(SimulatedArm.Reaching)).Path.Length > 5
+	mutable future = submitted
+	mutable points = List(Vector3)
+	for (longestSeconds / Axis.Tick).Round
+		if future.IsResting is false
+			if index % (dotSeconds / Axis.Tick).Round is 0
+				points = points + future.Hand
+			future = future.Step
+	Foresight(points, future.now - submitted.now)

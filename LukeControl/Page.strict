@@ -1,6 +1,7 @@
 has session = Session.Start
 constant joint = "Joint"
 constant speedName = "Speed"
+constant programName = "Program"
 constant moveName = "Move"
 constant GripStep = 100
 constant Sample = Page(Session.Start)
@@ -19,6 +20,16 @@ Apply(line Text) Session
 		"Home" then Change(session.control.Home)
 		"Open" then Change(session.control.Turn(Limits.GripIndex, GripStep))
 		"Close" then Change(session.control.Turn(Limits.GripIndex, 0))
+		else Edit(line)
+Edit(line Text) Session
+	Sample.Edit("Add").program.Poses is 1 and Page(Sample.Edit("Add")).Edit("Undo").program is Program.Empty
+	Page(Session(Session.Start, program = Program.Two)).Edit("Play").control.goal.base is 40
+	Page(Session(Session.Start, program = Program.Two)).Edit("Clear").program is Program.Empty
+	if line is
+		"Add" then session.Record
+		"Undo" then Session(session, program = session.program.Undone)
+		"Clear" then Session(session, program = Program.Empty)
+		"Play" then Change(session.control.Play(session.program))
 		else session
 Change(control ControlState) Session
 	Sample.Change(ControlState.Aimed).control is ControlState.Aimed
@@ -28,8 +39,11 @@ Set(name Text, given Text) Session
 	Sample.Set("Joint2", "10").control.goal.column is 10
 	Sample.Set("Parameters", Geometry.Other.text).control.Highest(2) is 400
 	Sample.Set("Pose", "1 2 185 0 0 0 40 0").control.goal.base is 1
+	Sample.Set(programName, Program.Two.Motion.Written.text).program.Poses is 2
 	if name is "Pose"
 		return session.Report(given)
+	if name is programName
+		return Session(session, program = Program.Read(given))
 	if name is "Parameters"
 		return Change(session.control.Connect(given))
 	amount = given to Number
@@ -48,6 +62,11 @@ Show slow
 	WebPage.Show(speedName, state.speed + "")
 	WebPage.Mark(moveName, state.IsPending)
 	ShowJoints
+	ShowProgram
+ShowProgram slow
+	poses = session.program.Poses
+	WebPage.Show("Poses", poses + (poses is 1 then " pose" else " poses"))
+	WebPage.Show(programName, poses is 0 then "" else session.program.Motion.Written.text)
 ShowJoints slow
 	state = session.control
 	for state.goal.Numbers

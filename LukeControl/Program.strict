@@ -1,0 +1,54 @@
+has commands List(Command)
+constant Empty = Program(List(Command))
+constant arms = (0, 1, 2, 3, 4, 5)
+constant raised = Joints(10, 20, 200)
+constant Two = Empty.Add(raised, 30).Add(Joints(40, 20, 200, 0, 0, 0, 80), 30)
+constant four = Two.commands + Two.commands
+constant Filled = Program(four + four)
+Full Text
+	Empty.Full is "The program is full: 16 commands"
+	"The program is full: " + Motion.MostCommands + " commands"
+Add(pose Joints, speed Number) Program
+	Empty.Add(raised, 30).commands.Length is 2 and Two.commands.Length is 4
+	Empty.Add(raised, 30).Add(Joints(1), 30).commands.Length is 3 and Two.commands.First.speed is 30
+	Two.Add(Joints(1), 5).Add(Joints(1, 2, 3, 0, 0, 0, 0), 5).Poses is 4
+	Filled.Poses is 8 and Filled.Add(raised, 5) is Error(Full)
+	turned = commands + Command(Command.Turn(pose, arms), speed = speed)
+	isGripping = commands.Length is 0 or End(raised).grip is not pose.grip
+	added = isGripping then turned + Command(Command.Grip(pose.grip), speed = speed) else turned
+	added.Length > Motion.MostCommands then Error(Full) else Program(added)
+Undone Program
+	Two.Undone is Empty.Add(raised, 30) and Empty.Undone is Empty
+	Empty.Add(raised, 30).Add(Joints(1), 30).Undone.commands.Length is 2
+	mutable last = 0
+	for commands
+		if value.type is Command.JointsText
+			last = index
+	Program(commands.Slice(0, last))
+Poses Number
+	Two.Poses is 2 and Empty.Poses is 0
+	mutable count = 0
+	for commands
+		if value.type is Command.JointsText
+			count = count + 1
+	count
+End(start Joints) Joints
+	Two.End(raised) is Joints(40, 20, 200, 0, 0, 0, 80) and Empty.End(raised) is raised
+	mutable pose = start
+	for commands
+		pose = value.type is Command.GripText then pose.With(Limits.GripIndex, value.percent) else Joints(
+			value.joints, grip = pose.grip)
+	pose
+Motion Motion
+	Two.Motion.description is "Program" and Two.Motion.commands.Length is 4
+	outer.Motion(commands, "Program", outer.Motion.ReplaceText)
+Read(text Text) Program
+	Program.Read(Two.Motion.Written.text).Poses is 2 and Program.Read("") is Empty and Program.Read("{") is Empty
+	Program.Read("{\"commands\":[{\"type\":\"move\",\"x\":1,\"y\":2,\"z\":3}]}") is Empty
+	read = outer.Motion.Read(text)
+	if read is Error
+		return Empty
+	for read.commands
+		if value.IsCartesian
+			return Empty
+	Program(read.commands)

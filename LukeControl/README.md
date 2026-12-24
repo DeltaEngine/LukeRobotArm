@@ -21,4 +21,6 @@ Built on [Luke](../Luke/README.md) and the [Delta Engine](https://github.com/str
 | `Orbit` | the camera: turn, lift, zoom |
 | `Grab` | drags the hand: on the hand it moves flat, on the handle above it up and down |
 | `ControlState` | the lengths in use, the wanted pose, its preview, move, stop, home |
+| `Foresight` | the path and the time of a movement before it starts |
+| `Program` | poses in a row, up to 16 commands, sent as one movement; the browser keeps it |
 | `Session` | the simulated arm or the connected robot: what it reports, what is sent to it |

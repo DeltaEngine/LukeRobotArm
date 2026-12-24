@@ -35,7 +35,7 @@ Draw(camera Camera3D, state ControlState) slow
 	Gpu.State(1, 1)
 	if state.IsPending
 		Arm(ArmModel(state.goal, state.arm.limits.geometry), ghostAlpha)
-		Dots(state.path)
+		Dots(state.foreseen.Path)
 	Reach(state)
 	Handles(state.Hand)
 Arm(model ArmModel, alpha Number) slow

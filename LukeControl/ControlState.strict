@@ -3,8 +3,8 @@ has goal = SimulatedArm.Home
 has sent = SimulatedArm.Home
 has speed = 65
 has message = ""
-has path List(Vector3)
-has seconds = 0
+has foreseen = Foresight.None
+has program = Program.Empty
 has owed = 0
 has source = Simulated
 constant Simulated = "Simulated arm, no robot connected"
@@ -13,8 +13,6 @@ constant Start = ControlState(speed = 65)
 constant OutOfReach = "Out of reach: this is the nearest place the hand can go"
 constant raisedPitch = -90
 constant pitchIndex = 4
-constant longestSeconds = 20
-constant dotSteps = 4
 constant most = 0.1
 constant target = Vector3(200, 200, 100)
 constant Other = Start.Connect(Geometry.Other.text)
@@ -22,6 +20,7 @@ constant longer = "{\"movableZDistance\":420,\"armOneLength\":310}"
 constant robot = RobotState.Start.Ask("/parameters", longer).Answer(HttpRequest("GET", "/parameters"))
 constant narrowed = robot.reply.body.Replace("}", ",\"jointLimits\":{\"j1\":{\"min\":-170,\"max\":170},\"j2\":{\"min\":-90,\"max\":100},\"j3\":{\"min\":-170,\"max\":170},\"j4\":{\"min\":-60,\"max\":80},\"j5\":{\"min\":-170,\"max\":170}}}")
 constant Aimed = Start.Reach(target)
+constant Playing = Start.Play(Program.Two)
 constant Moving = Aimed.Move
 constant Failing = ControlState(Start, arm = SimulatedArm(SimulatedArm.Ready, failure = "Broken"))
 Connect(parameters Text) ControlState
@@ -68,9 +67,9 @@ Reach(point Vector3) ControlState
 		return ControlState(value, message = OutOfReach)
 	Aim(planned.joints, near.DistanceTo(point) > 1 then OutOfReach else "")
 Aim(joints, note Text) ControlState
-	Start.Aim(SimulatedArm.Home, "a").message is "a" and Start.Aim(SimulatedArm.Home, "").path.Length is 0
-	Aimed.path.Length > 5 and Aimed.path.Last.DistanceTo(target) < 5
-	aimed = ControlState(value, goal = joints, message = note, path = List(Vector3), seconds = 0)
+	Start.Aim(SimulatedArm.Home, "a").message is "a" and Start.Aim(SimulatedArm.Home, "").foreseen.Path.Length is 0
+	Aimed.foreseen.Path.Length > 5 and Aimed.foreseen.Path.Last.DistanceTo(target) < 5
+	aimed = ControlState(value, goal = joints, message = note, foreseen = Foresight.None, program = Program.Empty)
 	aimed.IsPending then aimed.Foresee else aimed
 Hand Vector3
 	Start.Hand is Kinematics.Stretched
@@ -78,11 +77,14 @@ Hand Vector3
 IsPending Boolean
 	Start.IsPending is false and Aimed.IsPending and Moving.IsPending is false
 	Failing.IsPending
-	goal is not sent or arm.failure is not ""
+	goal is not sent or arm.failure is not "" or program.Poses > 0
 Wanted Motion
 	Start.Turn(6, 40).Wanted.commands.Length is 1
 	Aimed.Wanted.commands.First.given is (0, 1, 2)
 	Aimed.Turn(6, 40).Wanted.commands.Length is 2
+	Playing.Wanted.description is "Program"
+	if program.Poses > 0
+		return program.Motion
 	changed = Changed
 	turns = Command(Command.Turn(goal, changed), speed = speed)
 	commands = changed.Length is 0 then List(Command) else List(Command) + turns
@@ -95,20 +97,11 @@ Changed Numbers
 		if index < Limits.GripIndex and value is not arm.drive.joints.Numbers(index)
 			index
 Foresee ControlState
-	Aimed.seconds > 1 and Aimed.seconds < 5
-	Start.Turn(6, 40).seconds > 0
+	Aimed.foreseen.Seconds > 1 and Aimed.foreseen.Seconds < 5
+	Start.Turn(6, 40).foreseen.Seconds > 0
 	submitted = arm.Submit(Wanted)
-	submitted is Error then ControlState(value, message = submitted.Name) else Follow(submitted)
-Follow(submitted SimulatedArm) ControlState
-	Start.Follow(SimulatedArm.Ready).seconds is 0
-	mutable future = submitted
-	mutable points = List(Vector3)
-	for (longestSeconds / Axis.Tick).Round
-		if future.IsResting is false
-			if index % dotSteps is 0
-				points = points + future.Hand
-			future = future.Step
-	ControlState(value, path = points, seconds = future.now - submitted.now)
+	submitted is Error then ControlState(value, message = submitted.Name) else ControlState(
+		value, foreseen = Foresight.Of(submitted))
 Move ControlState
 	Moving.arm.IsResting is false and Moving.message is ""
 	Start.Move is Start
@@ -116,12 +109,16 @@ Move ControlState
 		return value
 	submitted = arm.Submit(Wanted)
 	submitted is Error then ControlState(value, message = submitted.Name) else ControlState(
-		value, arm = submitted, sent = goal, message = "")
+		value, arm = submitted, sent = goal, message = "", program = Program.Empty)
 Stop ControlState
 	Moving.After(0.1).Stop.IsPending is false and Moving.After(0.1).Stop.arm.queue.IsEmpty
 	stopped = arm.Stopped
 	held = stopped.drive.targets
-	ControlState(value, arm = stopped, goal = held, sent = held, message = "Stopped", path = List(Vector3))
+	ControlState(value, arm = stopped, goal = held, sent = held, message = "Stopped", foreseen = Foresight.None)
+Play(next Program) ControlState
+	Playing.goal.base is 40 and Playing.IsPending and Start.Play(Program.Empty) is Start
+	Playing.Move.IsPending is false and Playing.Turn(1, 5).program is Program.Empty
+	next.Poses is 0 then value else ControlState(value, goal = next.End(goal), message = "", program = next).Foresee
 Home ControlState
 	Aimed.Home.goal is SimulatedArm.Home and Other.Home.goal.column is 200 and Aimed.Home.IsPending is false
 	Aim(arm.limits.geometry.Home, "")
@@ -134,10 +131,10 @@ After(passed Number) ControlState
 		moved = moved.Step
 		left = left - Axis.Tick
 	isDone = moved.IsResting and IsPending is false
-	ControlState(value, arm = moved, owed = left.Maximum(0), path = isDone then List(Vector3) else path)
+	ControlState(value, arm = moved, owed = left.Maximum(0), foreseen = isDone then Foresight.None else foreseen)
 State Text
 	Start.State is "Ready" and Moving.State is "Moving" and Failing.State is "Broken"
 	Aimed.State.StartsWith("Preview, ")
 	if arm.failure is not ""
 		return arm.failure
-	IsPending then "Preview, " + (seconds * 10).Round / 10 + " s" else arm.IsResting then "Ready" else "Moving"
+	IsPending then "Preview, " + (foreseen.Seconds * 10).Round / 10 + " s" else arm.IsResting then "Ready" else "Moving"
