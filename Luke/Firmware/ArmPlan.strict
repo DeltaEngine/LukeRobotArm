@@ -1,0 +1,24 @@
+has lengths Numbers
+constant Lengths = (85.765, 122.429, 277.458, 212.994, 222.55, 370, 1, 1500, 25)
+constant noClearance = -1000
+constant middle = 185
+constant Home = Joints(0, 0, middle)
+Run(x = 200, y = 200, z = 100)
+	logger.Log(ArmPlan(Lengths).Solve(x, y, z, true).arm + "")
+	logger.Log(ArmPlan(Lengths).Forward(x, y, z).X + "")
+	logger.Log(ArmPlan(Lengths).Plan(Home, Vector3(x, y, z), z).arm + "")
+Solve(x Number, y Number, z Number, isPositive Boolean) Joints
+	ArmPlan(Lengths).Solve(200, 200, 100, true).arm > 0
+	Kinematics(Geometry.Of(lengths)).Solve(Vector3(x, y, z), isPositive)
+Forward(base Number, arm Number, column Number) Vector3
+	ArmPlan(Lengths).Forward(0, 0, middle).X > 385
+	Kinematics(Geometry.Of(lengths)).Forward(Joints(base, arm, column))
+Plan(start Joints, target Vector3, clearance Number) Joints
+	ArmPlan(Lengths).Plan(Home, Vector3(200, 200, 100), 150).arm > 0
+	ArmPlan(Lengths).Plan(Home, Vector3(900, 0, 100), noClearance) is Error
+	ArmPlan(Lengths).Plan(Home, Vector3(200, 200, 100), noClearance).arm > 0
+	ArmPlan(Lengths).Plan(Home, Vector3(200, 200, 100), 50) is Error
+	ArmPlan(Lengths).Plan(Joints(0, -20, middle), Vector3(200, 200, 100), 150).arm < 0
+	command = clearance is noClearance then Command.Move(target) else Command.Trajectory(target, clearance)
+	planned = Planner(Limits(Geometry.Of(lengths)), start, start.arm >= 0).After(command)
+	planned is Error then planned else planned.joints

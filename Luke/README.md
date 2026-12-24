@@ -41,3 +41,7 @@ Joints: `base`, `arm`, `roll`, `pitch` and `yaw` in degrees (j1 to j5), `column`
     strict Luke/FromHome.strict
 
 The second line compares the package with values recorded from the code of `Server/Robot` in `Reference/Reference.csv` and prints the largest difference of each kind. `Reference/Build.sh` records them again. The third line runs paths to three places at five heights, always from the pose after switching on.
+
+## In firmware
+
+[Firmware](Firmware) compiles this package for the ESP32-P4, an experiment that the robot does not use.

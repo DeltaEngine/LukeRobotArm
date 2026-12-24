@@ -1,0 +1,37 @@
+has lines Texts
+constant recorded = "Luke/Reference/Reference.csv"
+constant arms = ArmPlan((85.765, 122.429, 277.458, 212.994, 222.55, 370, 1, 1500, 25))
+constant Sample = ArmRows(("Forward,0,0,185,385.305023,0,152.103775", "Limit,1,183,1"))
+constant forwardKind = "Forward"
+constant solveKind = "Solve"
+constant kinds = (forwardKind, solveKind, "Accept", "Follow")
+constant failed = "error"
+Run slow
+	for ArmRows(File(recorded).ReadLines).Answers
+		logger.Log(value)
+Answers Texts
+	Sample.Answers.Length is 1
+	for lines
+		if value.Split(",").First is in kinds
+			Answer(value)
+Answer(line Text) Text
+	Sample.Answer("Solve,900,0,0,1,0,0,0,0") is failed
+	Sample.Answer("Solve,200,200,100,1") is not failed
+	Sample.Answer("Forward,0,0,185") is Sample.Position((0, 0, 185))
+	kind = line.Split(",").First
+	row = line.Substring(kind.Length + 1, line.Length - kind.Length - 1).Split(",") to Numbers
+	kind is forwardKind then Position(row) else Angles(kind is solveKind, row)
+Position(row Numbers) Text
+	Sample.Position((0, 0, 185)).StartsWith("385.305")
+	Sample.Position((0, 0, 185)).Split(" ").Length is 3
+	found = arms.Forward(row(0), row(1), row(2))
+	found.X + " " + found.Y + " " + found.Z
+Angles(isSolve Boolean, row Numbers) Text
+	Sample.Angles(true, (900, 0, 0, 1)) is failed
+	Sample.Angles(false, (0, 0, 185, 200, 200, 100, 150)).Split(" ").Length is 3
+	Sample.Angles(true, (200, 200, 100, 1)) is not Sample.Angles(true, (200, 200, 100, 0))
+	found = isSolve then arms.Solve(row(0), row(1), row(2), row(3) is 1) else Move(row)
+	found is Error then failed else found.base + " " + found.arm + " " + found.column
+Move(row Numbers) Joints
+	Sample.Move((0, 0, 185, 200, 200, 100, 150)).arm > 0
+	arms.Plan(Joints(row(0), row(1), row(2)), Vector3(row(3), row(4), row(5)), row(6))
