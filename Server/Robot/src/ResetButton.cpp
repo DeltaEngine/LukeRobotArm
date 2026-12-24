@@ -23,19 +23,21 @@ static void restartRobot()
 static void watchButton(void *)
 {
 	// Still held means stuck, for example by a serial program. It counts again after it was released.
-	bool done = isPressed();
-	uint32_t since = millis();
+	bool done = isPressed(), wasPressed = done;
+	uint32_t since = 0, held = 0;
 	for (;; delay(20))
 	{
-		const uint32_t held = millis() - since;
-		if (!isPressed())
+		if (isPressed())
 		{
-			if (!done && held >= ShortestPress) webServer.resetByButton();
-			done = false;
-			since = millis();
+			if (!wasPressed) since = millis();
+			wasPressed = true;
+			held = millis() - since;
+			if (!done && held >= RestartAfter) restartRobot();
+			continue;
 		}
-		else if (!done && held >= RestartAfter)
-			restartRobot();
+		// Writing the flash stops this task for a while, so only the time counts in which the pin was seen low.
+		if (wasPressed && !done && held >= ShortestPress) webServer.resetByButton();
+		wasPressed = done = false;
 	}
 }
 
@@ -53,7 +55,8 @@ static void checkFactoryReset()
 {
 	const uint32_t started = millis();
 	if (isPressed()) luke.ledStrip(0, 0, 255);
-	for (bool warned = false; isPressed(); delay(20))
+	bool warned = false;
+	for (; isPressed(); delay(20))
 	{
 		const uint32_t held = millis() - started;
 		if (held >= StuckAfter) return luke.ledStrip(255, 255, 0);
@@ -61,7 +64,7 @@ static void checkFactoryReset()
 		warned = true;
 		luke.ledStrip(255, 0, 255);
 	}
-	if (millis() - started >= FactoryAfter) deleteSettings();
+	if (warned) deleteSettings();
 }
 
 void setupResetButton()

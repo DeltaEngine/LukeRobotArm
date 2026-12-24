@@ -414,16 +414,18 @@ namespace lukeRobot
 					!waitForServotoStop(servoInfo[WRIST_YAW_INDEX].servoId))
 				return false;
 		}
-		if (!prepareGripHoming(false)) return false;
+		if (!prepareGripHoming()) return false;
 		return true;
 	}
 
-	bool Servo::prepareGripHoming(bool homeBase)
+	// The column goes down to its end stop. Three wrist axes tilt the gripper away, all others must stay open:
+	// closed jaws reach further down and hit the table.
+	bool Servo::prepareGripHoming()
 	{
 		if (_params->gripper != Constants::GripperType::NO_GRIPPER)
 		{
-			int gripPosition = homeBase ? 15 :
-				_params->gripper == Constants::GripperType::THREE_DOF ? 15 : 2500;
+			const int open = std::min(2500, int(servoInfo[GRIP_INDEX].maxPosition) - SERVO_CALIBRATION_CONST);
+			const int gripPosition = _params->gripper == Constants::GripperType::THREE_DOF ? 15 : open;
 			if (!moveJoint(
 						servoInfo[GRIP_INDEX].servoId, gripPosition, _params->targetVelocitySteps))
 				return false;

@@ -558,6 +558,7 @@ void WebServer::loop()
 
 void WebServer::resetByButton()
 {
+	if (updatePage.running()) return;
 	Serial.println("Reset button: error and connection");
 	if (connection) connection->drop();
 	luke.resetError();

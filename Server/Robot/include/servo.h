@@ -60,7 +60,7 @@ namespace lukeRobot
 		bool calibrateServos();
 		bool calibrateGripper();
 		bool homeBaseServo();
-		bool prepareGripHoming(bool columnCalibrate = true);
+		bool prepareGripHoming();
 		bool updateAcceleration();
 		void haltAll(bool withBase = true);
 		bool recoverBase();

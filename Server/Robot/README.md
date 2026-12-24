@@ -53,7 +53,7 @@ curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H 
 
 | Press | What happens |
 |---|---|
-| Short | The arm halts, a stop or an error is taken back and the connection is free for the next client. If the column had stalled or the arm waits for `/release` after a restart, it moves now like after `/release`. While the robot finds its positions after a start, a short press does nothing |
+| Short | The arm halts, a stop or an error is taken back and the connection is free for the next client. If the column had stalled or the arm waits for `/release` after a restart, it moves now like after `/release`. While the robot finds its positions after a start, and during an update a short press does nothing |
 | 3 seconds | The robot restarts, the light turns blue. It finds its positions again after you let go |
 | Keep holding | 5 seconds after the restart the light turns purple. Let go now and all settings are deleted: Wi-Fi, calibration, parameters and pairing. The firmware stays. The robot then opens its own network again and calibrates all axes at the next start |
 
