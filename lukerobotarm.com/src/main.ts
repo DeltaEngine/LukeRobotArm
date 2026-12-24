@@ -8,6 +8,7 @@ import Camera from './pages/Camera';
 import Modules from './pages/Modules';
 import Assembly from './pages/Assembly';
 import Shop from './pages/Shop';
+import Simulator from './pages/Simulator';
 import { isAssemblyAnchor, showLukeSection } from './assembly/lukeChat';
 
 const content = document.querySelector('.content');
@@ -25,17 +26,8 @@ const pageMap: Record<string, () => HTMLElement> = {
   modules: Modules,
 };
 
-// Simulated arm of ../LukeControl in its own frame, #simulator only on `npm run dev`: never in a menu or in dist/.
-// Leaving the page removes the frame, that ends the app and frees its canvas and memory.
-if (import.meta.env.DEV) {
-  pageMap.simulator = () => {
-    const frame = document.createElement('iframe');
-    frame.src = `/simulator/LukeControl.html${import.meta.env.MODE === 'fake' ? '?robot=/robot' : ''}`;
-    frame.title = 'Simulated Luke robot arm';
-    frame.style.cssText = 'display:block;width:100%;height:100%;min-height:80dvh;border:0';
-    return frame;
-  };
-}
+// Arm in 3D of ../LukeControl, #simulator only on `npm run dev`: never in a menu or in dist/.
+if (import.meta.env.DEV) pageMap.simulator = Simulator;
 
 const hashAliases: Record<string, string> = { control: 'connect', guides: 'assembly' };
 

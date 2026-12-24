@@ -14,7 +14,9 @@
 			#top { position: absolute; left: 12px; right: 110px; top: 10px; pointer-events: none; }
 			#State { font-size: 18px; font-weight: 600; }
 			#Message { color: #ff9d8a; min-height: 1.35em; }
-			#stage button { position: absolute; right: 10px; top: 10px; }
+			#Robot { color: #ffc46b; white-space: pre-line; }
+			#Release { pointer-events: auto; margin-top: 8px; }
+			#stage [data-click] { position: absolute; right: 10px; top: 10px; }
 			aside { display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); min-height: 0; }
 			#joints { flex: 1; overflow-y: auto; padding: 10px 14px; }
 			label { display: grid; grid-template-columns: 1fr auto; padding: 5px 0; }
@@ -42,7 +44,8 @@
 	<body>
 		<div id="stage">
 			<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
-			<div id="top"><div id="State">Loading</div><div id="Message"></div></div>
+			<div id="top"><div id="State">Loading</div><div id="Message"></div><div id="Robot"></div><button id="Release" hidden>Release</button></div>
+			<div id="Order" hidden></div>
 			<button data-click="View">Reset view</button>
 		</div>
 		<aside>
@@ -84,19 +87,27 @@
 			});
 			Object.assign(slider("Speed", "Speed %"), { min: 1, max: 100 });
 			document.querySelectorAll("[data-click]").forEach(button => button.onclick = () => send(button.dataset.click));
-			// ?robot=<path of the robot API on this site>: only its lengths are read, nothing is ever sent to it.
-			const robot = new URLSearchParams(location.search).get("robot");
-			let lengths = "";
-			const readLengths = async () => {
-				let read = "";
-				try {
-					const answer = await fetch(robot + "/parameters", { signal: AbortSignal.timeout(3000) });
-					if (answer.ok) read = JSON.stringify(await answer.json());
-				} catch { }
-				if (read !== lengths) send("Parameters", lengths = read);
-				setTimeout(readLengths, 5000);
-			};
-			if (robot?.startsWith("/")) readLengths();
+			// The page around this frame has the connection to the robot. Alone, or without a robot, nothing is ever told.
+			const tell = message => parent !== window && parent.postMessage(message, location.origin);
+			addEventListener("message", ({ source, origin, data }) => {
+				if (source !== parent || origin !== location.origin) return;
+				if (data.parameters) send("Parameters", JSON.stringify(data.parameters));
+				if (data.pose) send("Pose", [...data.pose, +data.isMoving].join(" "));
+				if (data.status === "error") send("Pose", "");
+				if (data.arm) {
+					document.getElementById("Robot").textContent = data.arm.text;
+					document.getElementById("Release").hidden = !data.arm.needsRelease;
+				}
+			});
+			const order = document.getElementById("Order");
+			new MutationObserver(() => {
+				const command = order.textContent.replace(/^\d+ /, "");
+				if (command) tell(JSON.parse(command));
+			}).observe(order, { childList: true });
+			// Straight to the robot, not through the app.
+			document.getElementById("Stop").addEventListener("click", () => tell({ command: "stop" }));
+			document.getElementById("Release").onclick = () => tell({ command: "release" });
+			tell({ isReady: true });
 			const failed = text => {
 				const bar = document.getElementById("error") ?? document.body.appendChild(Object.assign(document.createElement("div"), { id: "error" }));
 				bar.textContent = text;

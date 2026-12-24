@@ -1,8 +1,8 @@
 # LukeControl
 
-The control page of the robot arm Luke: an arm in 3D made of simple shapes, joint sliders, dragging the hand and a preview before each movement. It moves a simulated arm only and sends nothing to a robot.
+The control page of the robot arm Luke: an arm in 3D made of simple shapes, joint sliders, dragging the hand and a preview before each movement.
 
-With `?robot=/path` the page reads the lengths of the arm from `/path/parameters` on the same site every 5 seconds, so the drawn arm and its limits are those of the robot. Without an answer it uses the lengths of the simulated arm and says so.
+Without a robot it moves a simulated arm. Inside the website started with `--mode fake` it shows and moves the fake robot: `src/pages/Simulator.ts` owns the connection and hands over the pose and the values of `/parameters`, so the drawn arm has the lengths and joint limits of the robot. The page answers with the body for `/move`. Stop goes straight from the button to the robot.
 
 Start it from the top folder of this repo, then open http://localhost:5173/#simulator:
 
@@ -21,3 +21,4 @@ Built on [Luke](../Luke/README.md) and the [Delta Engine](https://github.com/str
 | `Orbit` | the camera: turn, lift, zoom |
 | `Grab` | drags the hand: on the hand it moves flat, on the handle above it up and down |
 | `ControlState` | the lengths in use, the wanted pose, its preview, move, stop, home |
+| `Session` | the simulated arm or the connected robot: what it reports, what is sent to it |

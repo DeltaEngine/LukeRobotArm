@@ -5,9 +5,29 @@ has roll = ServoRange.Uncalibrated
 has pitch = ServoRange.Pitch
 has yaw = ServoRange.Uncalibrated
 constant Firmware = Limits(SimulatedArm.Lengths)
+constant jointNames = ("j1", "j2", "j3", "j4", "j5")
+constant halfTold = Json("{\"jointLimits\":{\"j1\":{\"min\":5}}}")
+constant told = Json("{\"jointLimits\":{\"j1\":{\"min\":-170,\"max\":170},\"j2\":{\"min\":-90,\"max\":90},\"j3\":{\"min\":-170,\"max\":170},\"j4\":{\"min\":-80,\"max\":80},\"j5\":{\"min\":-170,\"max\":170}}}")
 constant Names = ("Base", "Arm", "Column", "Wrist roll", "Wrist pitch", "Wrist yaw", "Gripper")
 constant ColumnIndex = 2
 constant GripIndex = 6
+Read(json, lengths Geometry) Limits
+	Limits.Read(Json("{}"), SimulatedArm.Lengths) is Firmware
+	Limits.Read(told, SimulatedArm.Lengths).Highest(1).IsNearlyEqual(90, 0.1)
+	Limits.Read(told, SimulatedArm.Lengths).Lowest(4).IsNearlyEqual(-80, 0.1)
+	Limits.Read(halfTold, SimulatedArm.Lengths) is Error("The robot gives no valid j1")
+	Limits.Read(Json(told.text.Replace("90}", "-90}")), SimulatedArm.Lengths) is Error("The robot gives no valid j2")
+	limited = json("jointLimits")
+	if limited.text is ""
+		return Limits(lengths)
+	mutable ranges = List(ServoRange)
+	for jointNames
+		low = limited(value)("min").text to Number
+		high = limited(value)("max").text to Number
+		if low is Error or high is Error or low >= high
+			return Error("The robot gives no valid " + value)
+		ranges = ranges + ServoRange.Between(low, high)
+	Limits(lengths, ranges(0), ranges(1), ranges(2), ranges(3), ranges(4))
 Range(index Number) ServoRange
 	Firmware.Range(0).center is 2098 and Firmware.Range(4).center is 1020
 	Firmware.Range(1) is ServoRange.Uncalibrated and Firmware.Range(3) is Firmware.Range(5)

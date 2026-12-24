@@ -1,5 +1,5 @@
 /** Shared connection state for talking to a Luke robot over WebSocket. */
-import { NO_ARM, openHttp, type Arm } from './robotHttp';
+import { NO_ARM, openHttp, type Arm, type Seen } from './robotHttp';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -22,6 +22,7 @@ const statusListeners = new Set<StatusListener>();
 const messageListeners = new Set<MessageListener>();
 const armListeners = new Set<(arm: Arm) => void>();
 let arm = NO_ARM;
+const seenListeners = new Set<(seen: Seen) => void>();
 const logLines: string[] = [];
 
 function setStatus(next: ConnectionStatus, detail?: string) {
@@ -87,6 +88,12 @@ export function onArm(listener: (arm: Arm) => void): () => void {
   return () => armListeners.delete(listener);
 }
 
+/** Pose and parameters of the robot, more often while it moves. Listen before connect(). */
+export function onSeen(listener: (seen: Seen) => void): () => void {
+  seenListeners.add(listener);
+  return () => seenListeners.delete(listener);
+}
+
 export function onMessage(listener: MessageListener): () => void {
   messageListeners.add(listener);
   return () => messageListeners.delete(listener);
@@ -108,6 +115,7 @@ export function connect(customHost?: string): void {
       down: () => setStatus('error', '❌ The robot does not answer'),
       log,
       arm: setArm,
+      seen: seenListeners.size ? (seen) => seenListeners.forEach((fn) => fn(seen)) : undefined,
     });
     return;
   }

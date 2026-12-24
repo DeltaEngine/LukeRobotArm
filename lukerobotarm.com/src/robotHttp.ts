@@ -13,11 +13,16 @@ type Range = { min: number; max: number };
 /** What the page shows about the robot. `limits` in degrees by slider of the page, null when the robot does not send them. */
 export type Arm = { needsRelease: boolean; text: string; limits: Record<string, Range> | null };
 export const NO_ARM: Arm = { needsRelease: false, text: '', limits: null };
-type Events = { up: () => void; down: () => void; log: (line: string) => void; arm: (arm: Arm) => void };
+/** What the simulator page draws: j1, j2, column, j3 to j5 and the gripper, and the values of /parameters. */
+export type Seen = { pose?: number[]; isMoving?: boolean; parameters?: unknown };
+type Events = {
+  up: () => void; down: () => void; log: (line: string) => void; arm: (arm: Arm) => void; seen?: (seen: Seen) => void;
+};
 
 const BASE = '/robot';
 const STEP_MM = 30;
 const POLL_MS = 1000;
+const MOVING_POLL_MS = 200;
 const TIMEOUT_MS = 3000;
 const STOP_MS = 15000;
 const RETRY_MS = 100;
@@ -75,6 +80,12 @@ function measuredPose(position: Position): Command {
   return pose;
 }
 
+function drawnPose(position: Position): number[] {
+  const pose = measuredPose(position);
+  const grip = position.motors.find((motor) => motor.name === 'Gripper')?.percent;
+  return [pose.j1, pose.j2, pose.p, pose.j3, pose.j4, pose.j5, grip].map((value) => Number(value ?? 0));
+}
+
 /**
  * `replace` ends all work at once. Its command must be valid and must not move the arm: the last known angle of one
  * hand motor, or the gripper. The position is not asked for first, the arm would move on until the answer is there.
@@ -100,8 +111,7 @@ function keepScreenOn(isMoving: boolean) {
 }
 
 /** Slider j4 of the page turns the hand, the robot calls that joint j3. */
-async function readLimits(): Promise<Arm['limits']> {
-  const { jointLimits: limits } = await ask('/parameters');
+function readLimits({ jointLimits: limits }: any): Arm['limits'] {
   return limits ? Object.fromEntries([['j1', limits.j1], ['j2', limits.j2], ['j4', limits.j3]].filter(([, range]) => range)) : null;
 }
 
@@ -148,7 +158,7 @@ async function toMotion(payload: any): Promise<Motion> {
 
 const isStop = (payload: any) => payload.command === 'stop' || (payload.command === 'move' && payload.direction === 'stop');
 
-export function openHttp({ up, down, log, arm }: Events) {
+export function openHttp({ up, down, log, arm, seen }: Events) {
   let isOpen = true;
   let isUp = false;
   let lost = 0;
@@ -162,6 +172,7 @@ export function openHttp({ up, down, log, arm }: Events) {
   let refusal = '';
   let needsToken = true;
   let isMoving = false;
+  let isWatched = false;
   let lastSign = 0;
   let work: Promise<void> = Promise.resolve();
 
@@ -212,6 +223,8 @@ export function openHttp({ up, down, log, arm }: Events) {
     lastSign = Date.now();
     keepScreenOn(isMoving);
     last = position;
+    isWatched = Boolean(seen && (position.current_motion || position.pending_motions?.length));
+    if (isOpen) seen?.({ pose: drawnPose(position), isMoving: isWatched });
   }
 
   async function look() {
@@ -221,7 +234,9 @@ export function openHttp({ up, down, log, arm }: Events) {
     hasStop = status.stopped !== undefined;
     if (status.status !== 'Ready') hasLimits = false;
     else if (!hasLimits) {
-      limits = await readLimits();
+      const parameters = await ask('/parameters');
+      limits = readLimits(parameters);
+      seen?.({ parameters });
       hasLimits = true;
     }
     const needsRelease = Boolean(status.release_needed ?? status.stopped);
@@ -244,7 +259,7 @@ export function openHttp({ up, down, log, arm }: Events) {
         report(false);
       }
     }
-    if (isOpen) timer = setTimeout(poll, POLL_MS);
+    if (isOpen) timer = setTimeout(poll, isWatched ? MOVING_POLL_MS : POLL_MS);
   }
   void poll();
 

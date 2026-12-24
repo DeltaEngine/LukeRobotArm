@@ -55,7 +55,7 @@ Reach(state ControlState) slow
 	middle = Matrix.Translation(Vector3(hand.X, hand.Y, (low + high) / 2))
 	Put(true, middle, Vector3(railRadius, railRadius, high - low), handleTone)
 	Gpu.State(3, 1)
-	Paint(ring, ArmModel.Up(hand.Z), state.message is "" then reachTone else refusedTone)
+	Paint(ring, ArmModel.Up(hand.Z), state.message is ControlState.OutOfReach then refusedTone else reachTone)
 Handles(hand Vector3) slow
 	Gpu.State(2, 1)
 	lift = hand + Vector3.UnitZ * Grab.LiftDistance

@@ -1,41 +1,55 @@
-has state = ControlState.Start
+has session = Session.Start
 constant joint = "Joint"
+constant speedName = "Speed"
+constant moveName = "Move"
 constant GripStep = 100
-constant Sample = Page(ControlState.Start)
-Apply(line Text) ControlState
-	Sample.Apply("Joint1:40").goal.arm is 40 and Sample.Apply("Speed:30").speed is 30
-	Sample.Apply("Joint1:40").IsPending and Page(Sample.Apply("Joint1:40")).Apply("Move").IsPending is false
-	Sample.Apply("Open").goal.grip is 100 and Sample.Apply("Close").goal.grip is 0
-	Sample.Apply("Unknown") is ControlState.Start and Sample.Apply("Joint9:1") is ControlState.Start
+constant Sample = Page(Session.Start)
+Apply(line Text) Session
+	Sample.Apply("Joint1:40").control.goal.arm is 40 and Sample.Apply("Speed:30").control.speed is 30
+	Sample.Apply("Joint1:40").control.IsPending
+	Page(Sample.Apply("Joint1:40")).Apply("Move").control.IsPending is false
+	Sample.Apply("Open").control.goal.grip is 100 and Sample.Apply("Close").control.goal.grip is 0
+	Sample.Apply("Unknown") is Session.Start and Sample.Apply("Joint9:1") is Session.Start
 	mark = line.IndexOf(":")
 	if mark > 0
 		return Set(line.Substring(0, mark), line.Substring(mark + 1, line.Length - mark - 1))
 	if line is
-		"Move" then state.Move
-		"Stop" then state.Stop
-		"Home" then state.Home
-		"Open" then state.Turn(Limits.GripIndex, GripStep)
-		"Close" then state.Turn(Limits.GripIndex, 0)
-		else state
-Set(name Text, given Text) ControlState
-	Sample.Set("Speed", "200").speed is 100 and Sample.Set("Speed", "0").speed is 1
-	Sample.Set("Joint2", "10").goal.column is 10
-	Sample.Set("Parameters", Geometry.Other.text).Highest(2) is 400
+		moveName then session.Move
+		"Stop" then session.Stop
+		"Home" then Change(session.control.Home)
+		"Open" then Change(session.control.Turn(Limits.GripIndex, GripStep))
+		"Close" then Change(session.control.Turn(Limits.GripIndex, 0))
+		else session
+Change(control ControlState) Session
+	Sample.Change(ControlState.Aimed).control is ControlState.Aimed
+	Session(session, control = control)
+Set(name Text, given Text) Session
+	Sample.Set("Speed", "200").control.speed is 100 and Sample.Set("Speed", "0").control.speed is 1
+	Sample.Set("Joint2", "10").control.goal.column is 10
+	Sample.Set("Parameters", Geometry.Other.text).control.Highest(2) is 400
+	Sample.Set("Pose", "1 2 185 0 0 0 40 0").control.goal.base is 1
+	if name is "Pose"
+		return session.Report(given)
 	if name is "Parameters"
-		return state.Connect(given)
+		return Change(session.control.Connect(given))
 	amount = given to Number
-	if name is "Speed"
-		return ControlState(state, speed = amount.Clamp(1, GripStep)).Aim(state.goal, "")
+	if name is speedName
+		return Change(ControlState(session.control, speed = amount.Clamp(1, GripStep)).Aim(session.control.goal, ""))
 	index = "0123456".IndexOf(name(name.Length - 1))
-	name.StartsWith(joint) and index >= 0 then state.Turn(index, amount) else state
+	name.StartsWith(joint) and index >= 0 then Change(session.control.Turn(index, amount)) else session
 Show slow
-	WebPage.Show("State", state.State)
-	WebPage.Show("Source", state.source)
+	state = session.control
+	WebPage.Show("State", session.State)
+	WebPage.Show("Source", session.Source)
+	WebPage.Show("Order", session.orders + " " + session.order)
 	WebPage.Show("Message", state.message)
 	WebPage.Show("Hand", Place(state.arm.Hand))
 	WebPage.Show("Goal", Place(state.Hand))
-	WebPage.Show("Speed", state.speed + "")
-	WebPage.Mark("Move", state.IsPending)
+	WebPage.Show(speedName, state.speed + "")
+	WebPage.Mark(moveName, state.IsPending)
+	ShowJoints
+ShowJoints slow
+	state = session.control
 	for state.goal.Numbers
 		WebPage.Show(joint + index, value.Round + "")
 		WebPage.Show("Range" + index, state.Lowest(index).Round + " " + state.Highest(index).Round)

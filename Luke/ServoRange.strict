@@ -9,6 +9,12 @@ Calibrated(measured Number) ServoRange
 	ServoRange.Calibrated(4096) is Uncalibrated
 	ServoRange.Calibrated(3093).center is 1556
 	ServoRange(maximum = measured, center = ((measured + minimum) / 2).Floor)
+Between(low Number, high Number) ServoRange
+	ServoRange.Between(Uncalibrated.Lowest, Uncalibrated.Highest) is Uncalibrated
+	ServoRange.Between(-90, 45).Lowest.IsNearlyEqual(-90, 0.1)
+	ServoRange.Between(-90, 45).Highest.IsNearlyEqual(45, 0.1)
+	top = (Uncalibrated.minimum + high * StepsPerDegree).Round
+	ServoRange(maximum = (top - low * StepsPerDegree).Round, center = top)
 IsValid(angle Number) Boolean
 	Uncalibrated.IsValid(0) and Uncalibrated.IsValid(179.12109375)
 	Uncalibrated.IsValid(179.2) is false and Uncalibrated.IsValid(-179.2) is false

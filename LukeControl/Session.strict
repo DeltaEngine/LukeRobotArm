@@ -1,0 +1,120 @@
+has control = ControlState.Start
+has before Joints = SimulatedArm.Home
+has latest Joints = SimulatedArm.Home
+has passed = 0
+has gap = 1
+has waiting = 0
+has orders = 0
+has order = ""
+has isRobot = false
+has isLost = false
+has isBusy = false
+has isOurs = false
+constant Start = Session(orders = 0)
+constant careful = 25
+constant patience = 2
+constant shortest = 0.1
+constant still = 1
+constant Live = "Shows and moves the connected robot"
+constant Lost = "The robot does not answer"
+constant resting = "10 20 185 0 0 0 40 0"
+constant turning = "12 20 185 0 0 0 40 1"
+constant nudged = Joints(10.4, 20, 185, 0, 0, 0, 40)
+constant Joined = Start.Report(resting)
+constant halfway = Session(Joined, before = Joints(10), latest = Joints(20), gap = 1)
+constant Aimed = Session(Joined, control = Joined.control.Turn(1, 60))
+constant Sent = Aimed.Move
+constant Moving = Sent.Report(turning)
+Report(text Text) Session
+	Joined.isRobot and Joined.control.goal.base is 10 and Joined.control.speed is careful
+	Joined.control.IsPending is false
+	Joined.control.arm.drive.joints.arm is 20 and Moving.isBusy and Moving.control.goal.arm is 60
+	Joined.Report(turning).control.goal.base is 12
+	Aimed.Report(turning).control.goal is Aimed.control.goal
+	Moving.Report(resting).isOurs is false and Moving.Report(resting).control.goal.arm is 20
+	Joined.Report("1 2").control.message is "JointsNeedSevenNumbers: 1" and Joined.Report("").isLost
+	if text is ""
+		return Session(value, isLost = true)
+	numbers = text.Split(" ") to Numbers
+	pose = Joints.Of(numbers.Slice(0, numbers.Length - 1))
+	if pose is Error
+		return Session(value, control = ControlState(control, message = pose.Name))
+	Take(pose, numbers.Last is 1)
+Take(pose Joints, isMoving Boolean) Session
+	Aimed.Take(nudged, false).latest is Aimed.latest
+	Joined.Take(nudged, false).latest is nudged and Aimed.Take(nudged, true).latest is nudged
+	Moving.waiting is 0 and Sent.Report(resting).waiting is patience and Joined.After(0.4).Report(resting).gap is 0.4
+	Joined.Report(turning).control.arm.drive.joints.base is 10 and Joined.Report(turning).gap is shortest
+	Aimed.Take(Joints(12, 20, 185, 0, 0, 0, 40), false).latest.base is 12
+	kept = control.IsPending and isMoving is false and IsNear(pose) then latest else pose
+	first = isRobot then control.arm.drive.joints else pose
+	speed = isRobot then control.speed else careful
+	seen = Session(value, control = ControlState(control, speed = speed), before = first, latest = kept, isRobot = true)
+	left = isMoving then 0 else waiting
+	Session(seen, passed = 0, gap = passed.Clamp(shortest, 1), waiting = left, isLost = false, isBusy = isMoving).Settle
+IsNear(pose Joints) Boolean
+	Aimed.IsNear(nudged) and Aimed.IsNear(Joints(12, 20, 185, 0, 0, 0, 40)) is false
+	for pose.Numbers
+		if (value - latest.Numbers(index)).Absolute >= still
+			return false
+	true
+Settle Session
+	Sent.Settle.control.goal.arm is 60 and Session(Sent, waiting = 0).Settle.control.goal.arm is 20
+	Session(Aimed, isOurs = true).Settle.control.goal.arm is 60
+	if isOurs and (isBusy or waiting > 0)
+		return Shown
+	control.IsPending then Session(Shown, isOurs = false) else Session(Shown, isOurs = false).Held(control.message)
+Held(note Text) Session
+	Moving.Held("a").control.goal.base is 12 and Moving.Held("a").control.message is "a"
+	aimed = ControlState(control, goal = latest, sent = latest, message = note)
+	Session(value, control = ControlState(aimed, path = List(Vector3)))
+Shown Session
+	Session(halfway, passed = 0.5).Shown.control.arm.drive.joints.base is 15
+	share = (passed / gap).Minimum(1)
+	mutable numbers = List(Number)
+	for before.Numbers
+		numbers = numbers + (value + (latest.Numbers(index) - value) * share)
+	drive = Drive(control.arm.drive, joints = Joints.Of(numbers), targets = Joints.Of(numbers))
+	Session(value, control = ControlState(control, arm = SimulatedArm(control.arm, drive = drive)))
+After(seconds Number) Session
+	Start.After(0.05).control.arm.now.IsNearlyEqual(0.05) and Joined.After(0.05).control.arm.now is 0
+	Sent.After(1.5).control.goal.arm is 60 and Sent.After(patience).control.goal.arm is 20
+	Sent.After(1.5).waiting is 0.5 and Joined.Report(turning).After(1).control.arm.drive.joints.base is 12
+	if isRobot is false
+		return Session(value, control = control.After(seconds))
+	Session(value, passed = passed + seconds, waiting = (waiting - seconds).Maximum(0)).Settle
+Move Session
+	Sent.orders is 1 and Sent.order.IndexOf("\"j2\":60") > 0 and Sent.order.IndexOf("\"mode\":\"replace\"") > 0
+	Sent.control.IsPending is false and Sent.isOurs and Sent.control.arm.queue.IsEmpty
+	Joined.Move.orders is 0 and Session(Aimed, isLost = true).Move.orders is 0
+	Session(Start, control = ControlState.Aimed).Move.control is ControlState.Aimed.Move
+	if isRobot is false
+		return Session(value, control = control.Move)
+	if control.IsPending is false or isLost
+		return value
+	tried = control.Move
+	if tried.IsPending
+		return Session(value, control = tried)
+	given = control.Wanted.Written.text
+	Session(
+		value,
+		control = ControlState(tried, arm = control.arm),
+		orders = orders + 1,
+		order = given,
+		waiting = patience,
+		isOurs = true
+	)
+Stop Session
+	Moving.Stop.isOurs is false and Moving.Stop.control.goal.base is 12 and Moving.Stop.control.IsPending is false
+	Session(Start, control = ControlState.Moving).Stop.control.arm.queue.IsEmpty
+	isRobot then Session(value, isOurs = false, waiting = 0).Held("") else Session(value, control = control.Stop)
+State Text
+	Start.State is "Ready" and Joined.State is "Ready" and Sent.State is "Moving" and Moving.State is "Moving"
+	Session(Joined, isLost = true).State is Lost and Aimed.State.StartsWith("Preview")
+	Session(Moving, control = Aimed.control).State is Aimed.State
+	if isLost
+		return Lost
+	isBusy or waiting > 0 then (control.IsPending then control.State else "Moving") else control.State
+Source Text
+	Start.Source is ControlState.Simulated and Joined.Source is Live
+	isRobot then Live else control.source

@@ -20,6 +20,7 @@ constant target = Vector3(200, 200, 100)
 constant Other = Start.Connect(Geometry.Other.text)
 constant longer = "{\"movableZDistance\":420,\"armOneLength\":310}"
 constant robot = RobotState.Start.Ask("/parameters", longer).Answer(HttpRequest("GET", "/parameters"))
+constant narrowed = robot.reply.body.Replace("}", ",\"jointLimits\":{\"j1\":{\"min\":-170,\"max\":170},\"j2\":{\"min\":-90,\"max\":100},\"j3\":{\"min\":-170,\"max\":170},\"j4\":{\"min\":-60,\"max\":80},\"j5\":{\"min\":-170,\"max\":170}}}")
 constant Aimed = Start.Reach(target)
 constant Moving = Aimed.Move
 constant Failing = ControlState(Start, arm = SimulatedArm(SimulatedArm.Ready, failure = "Broken"))
@@ -27,21 +28,26 @@ Connect(parameters Text) ControlState
 	Other.Highest(2) is 400 and Other.Hand.DistanceTo(Start.Hand) > 5 and Other.source is Measured
 	Other.Connect("") is Start and Start.Connect("{}").message is "The robot gives no valid baseHeight"
 	Other.Turn(1, 40).Connect(Geometry.Other.text) is Other.Turn(1, 40)
-	Start.Connect(robot.reply.body).Highest(2) is 420
+	Start.Connect(robot.reply.body).Highest(2) is 420 and Start.Connect(narrowed).Highest(1).IsNearlyEqual(100, 0.1)
+	Start.Connect(narrowed).Lowest(4).IsNearlyEqual(-60, 0.1) and Start.Connect(narrowed.Replace("j5", "j6")) is not Start
 	Start.Connect(robot.reply.body).arm.limits.geometry.armOneLength is 310
 	if parameters is ""
-		return Of(SimulatedArm.Lengths, Simulated)
-	read = Geometry.Read(Json(parameters))
-	read is Error then ControlState(value, message = read.Name) else Of(read, Measured)
-Of(geometry, name Text) ControlState
-	Start.Of(SimulatedArm.ThreeAxis, "a").Hand.Z.IsNearlyEqual(Start.Hand.Z - 15, 0.001)
-	if arm.limits.geometry is geometry
+		return Of(Limits.Firmware, Simulated)
+	lengths = Geometry.Read(Json(parameters))
+	if lengths is Error
+		return ControlState(value, message = lengths.Name)
+	limits = Limits.Read(Json(parameters), lengths)
+	limits is Error then ControlState(value, message = limits.Name) else Of(limits, Measured)
+Of(limits, name Text) ControlState
+	Start.Of(Limits(SimulatedArm.ThreeAxis), "a").Hand.Z.IsNearlyEqual(Start.Hand.Z - 15, 0.001)
+	if arm.limits is limits
 		return ControlState(value, source = name)
-	home = geometry.Home
-	ControlState(speed = speed, arm = SimulatedArm.Of(geometry), goal = home, sent = home, source = name)
+	home = limits.geometry.Home
+	made = SimulatedArm(SimulatedArm.Of(limits.geometry), limits = limits)
+	ControlState(speed = speed, arm = made, goal = home, sent = home, source = name)
 Lowest(index Number) Number
 	Start.Lowest(4) is -90 and Start.Lowest(2) is 0 and Start.Lowest(0) < -175
-	index is pitchIndex then raisedPitch else arm.limits.Lowest(index)
+	index is pitchIndex then raisedPitch.Maximum(arm.limits.Lowest(index)) else arm.limits.Lowest(index)
 Highest(index Number) Number
 	Start.Highest(2) is 370 and Start.Highest(6) is 100
 	arm.limits.Highest(index)
