@@ -2,6 +2,7 @@
 #include "OpenApi.h"
 #include "setup.h"
 #include <WiFi.h>
+#include <esp_app_desc.h>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
@@ -301,6 +302,23 @@ void WebServer::statusErrors(JsonArray errors, VisionStatus visionState)
 		errors.add("Failed to start Vision discovery task");
 }
 
+// The website finds the robot with this. Contract/README.md says what it has to contain.
+void WebServer::sendIdentity(AsyncWebServerRequest *request)
+{
+	char build[9] = {};
+	esp_app_get_elf_sha256(build, sizeof(build));
+	JsonDocument document;
+	document["type"] = "luke-robot";
+	document["version"] = 1;
+	document["id"] = mac;
+	document["host"] = mac + ".local";
+	document["ip"] = WiFi.localIP().toString();
+	document["ready"] = luke.initialized();
+	document["api"] = "4.1.0";
+	document["build"] = build;
+	sendJson(request, document);
+}
+
 void WebServer::sendStatus(AsyncWebServerRequest *request)
 {
 	JsonDocument document;
@@ -413,6 +431,7 @@ static void handleMissingEndpoint(AsyncWebServerRequest *request)
 
 void WebServer::setupEndpoints()
 {
+	server.on("/.well-known/luke", HTTP_GET, [this](AsyncWebServerRequest *request) { sendIdentity(request); });
 	server.on("/status", HTTP_GET, [this](AsyncWebServerRequest *request) { sendStatus(request); });
 	server.on("/position", HTTP_GET,
 		[this](AsyncWebServerRequest *request)

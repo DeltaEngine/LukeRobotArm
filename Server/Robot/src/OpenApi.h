@@ -2,11 +2,42 @@
 static const char openApiJSON[] = R"OPENAPI({
   "openapi": "3.0.3",
   "info": {
-    "version": "4.0.0",
+    "version": "4.1.0",
     "title": "Luke Robot API",
 		"description": "- `/status`: robot readiness, IP address, Vision IP for camera stream, available motors, errors, and last LED color.\n- `/position`: current XYZ position, named joint angles, gripper opening, last motion time, active command and pending motions.\n- `/move`: one motion with ordered trajectory, grip, cartesian or joint commands, from simple actions to complete pick-and-place tasks.\n- `/color`: LED color or animation. Examples for every command and LED mode appear below.\n- `/parameters`: read all geometry and motion parameters, or persist validated partial updates while idle.\n- `/identify_gripper`: detect attached gripper type.\n- `/calibrate_gripper`: start gripper calibration."
   },
   "paths": {
+    "/.well-known/luke": {
+      "get": {
+        "tags": [
+          "methods"
+        ],
+        "summary": "Which robot this is and which firmware it runs",
+        "responses": {
+          "200": {
+            "description": "`version` is the version of this answer, `api` the version of this description, `build` names the exact firmware.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["type", "version", "id", "host", "ip", "ready", "api", "build"],
+                  "properties": {
+                    "type": { "type": "string", "enum": ["luke-robot"] },
+                    "version": { "type": "integer", "enum": [1] },
+                    "id": { "type": "string", "example": "Luke-A1B2C3" },
+                    "host": { "type": "string", "example": "Luke-A1B2C3.local" },
+                    "ip": { "type": "string" },
+                    "ready": { "type": "boolean", "description": "True when the robot has found its positions." },
+                    "api": { "type": "string", "example": "4.1.0" },
+                    "build": { "type": "string", "example": "0123abcd" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/status": {
       "get": {
         "responses": {

@@ -12,6 +12,7 @@
 #include "WebServer.h"
 #include "communication.h"
 #include <ESPmDNS.h>
+#include <mdns.h>
 #include <HTTPClient.h>
 #include <esp_wifi.h>
 #include <cctype>
@@ -245,6 +246,17 @@ static void serialStatusTask(void *)
 
 void releaseSetupSerial() { setupOwnsSerial.store(false); }
 
+// luke.local is the same for every robot, Luke-XXXXXX.local belongs to one. Called again when the address changes.
+static void announceOwnName()
+{
+	mdns_ip_addr_t address = {};
+	address.addr.type = ESP_IPADDR_TYPE_V4;
+	address.addr.u_addr.ip4.addr = uint32_t(WiFi.localIP());
+	const esp_err_t result = mdns_hostname_exists(mac.c_str()) ? mdns_delegate_hostname_set_address(mac.c_str(), &address)
+																															: mdns_delegate_hostname_add(mac.c_str(), &address);
+	if (result != ESP_OK) Serial.printf("mDNS: http://%s.local/ will not resolve\n", mac.c_str());
+}
+
 static void advertiseRobot()
 {
 	WiFi.STA.setHostname("luke");
@@ -255,6 +267,8 @@ static void advertiseRobot()
 		MDNS.addService("http", "tcp", 80);
 		MDNS.addService("luke-robot", "tcp", 80);
 		Serial.println("mDNS ready at http://luke.local/");
+		announceOwnName();
+		WiFi.onEvent([](arduino_event_id_t) { announceOwnName(); }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
 	}
 	esp_wifi_set_ps(WIFI_PS_NONE);
 	startESPNowProvisioner();

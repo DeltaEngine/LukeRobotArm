@@ -24,6 +24,7 @@ private:
 	void handleParameters(AsyncWebServerRequest *request, JsonVariant &json);
 	void setupDocumentationEndpoints();
 	void statusErrors(JsonArray errors, VisionStatus visionState);
+	void sendIdentity(AsyncWebServerRequest *request);
 	void sendStatus(AsyncWebServerRequest *request);
 	void handleMove(AsyncWebServerRequest *request, JsonVariant &json);
 	bool readColor(
