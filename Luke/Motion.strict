@@ -21,6 +21,12 @@ CommandList JsonWriter
 	for commands
 		list = list.With(value.Written)
 	list
+UsesColumn Boolean
+	Sample.UsesColumn and Motion(List(Command) + Command.Grip(40)).UsesColumn is false
+	for commands
+		if value.IsCartesian or Limits.ColumnIndex is in value.given
+			return true
+	false
 Read(text Text) Motion
 	Motion.Read(Sample.Written.text) is Sample
 	Motion.Read("[1") is Error("Expected JSON object")

@@ -1,0 +1,81 @@
+has state = RobotState.Start
+constant halted = ("255", "0", "0", "solid")
+constant starting = ("255", "128", "0", "blink")
+constant limited = ("j1", "j2", "", "j3", "j4", "j5")
+constant uninitialized = "Robot parameters are not initialized"
+constant swaggerPage = "<!doctype html><a href=\"/swagger.json\">Luke Robot API</a>"
+constant local = "127.0.0.1"
+constant version = "5.0.0"
+constant Sample = RobotReport(RobotState.Start)
+constant Next = RobotReport(RobotState.Next)
+constant broken = Json(RobotReport(RobotState.Broken).Status.text)
+constant halting = Json(RobotReport(RobotState.Halting).Status.text)
+constant stalled = Json(RobotReport(RobotState.Stalled).Status.text)
+constant statusField = "status"
+constant stoppedField = "stopped"
+constant neededField = "release_needed"
+Show(path Text) HttpReply
+	Sample.Show("/").status is 302 and Sample.Show("/swagger").type is HttpReply.Html
+	Sample.Show("/position").body is PositionReport(RobotState.Start.arm).Written.text
+	if path is
+		"/status" then HttpReply(HttpReply.Fine, Status.text)
+		"/position" then HttpReply(HttpReply.Fine, PositionReport(state.arm).Written.text)
+		RobotState.IdentityPath then Identity
+		RobotState.ParametersPath then ShownParameters
+		RobotState.SwaggerPath then HttpReply(HttpReply.Fine, swaggerPage, HttpReply.Html)
+		"/" then HttpReply(HttpReply.Moved, RobotState.SwaggerPath)
+		else HttpReply.Failed(HttpReply.Missing, RobotState.NotFound)
+Identity HttpReply
+	Sample.Identity.status is 404
+	Json(Next.Identity.body)("ready").text is "true"
+	Json(Next.Identity.body)("api") to Text is version
+	if state.isNext is false
+		return HttpReply.Failed(HttpReply.Missing, RobotState.NotFound)
+	known = JsonWriter.Object.With("type", "luke-robot").With("version", 1).With("id", "Luke-A1B2C3")
+	placed = known.With("host", "Luke-A1B2C3.local").With("ip", local).With("ready", state.isReady)
+	HttpReply(HttpReply.Fine, placed.With("api", version).With("build", "fake").text)
+ShownParameters HttpReply
+	Sample.ShownParameters.body is ParameterSet.Active.Written.text
+	RobotReport(RobotState.Start.Ask("/fake/starting", "")).ShownParameters.status is 409
+	Json(Next.ShownParameters.body)("jointLimits")("j4")("max") to Number is 87.890625
+	missing = HttpReply.Failed(HttpReply.Conflict, uninitialized)
+	written = state.isNext then state.parameters.Written.With("jointLimits", JointLimits) else state.parameters.Written
+	state.isReady then HttpReply(HttpReply.Fine, written.text) else missing
+JointLimits JsonWriter
+	Json(Sample.JointLimits.text).Keys.Length is 5
+	mutable written = JsonWriter.Object
+	for limited
+		if value is not ""
+			low = JsonWriter.Object.With("min", state.arm.limits.Lowest(index))
+			written = written.With(value, low.With("max", state.arm.limits.Highest(index)))
+	written
+Status JsonWriter
+	Json(Sample.Status.text)(statusField) to Text is "Ready"
+	broken(statusField) to Text is "Failed"
+	broken("errors").Elements.First to Text is RobotState.Broken.arm.failure
+	halting(stoppedField).text is "true" and Json(Sample.Status.text)(stoppedField).text is ""
+	stalled(neededField).text is "true"
+	stalled(stoppedField).text is "false"
+	Json(RobotReport(RobotState.Waiting).Status.text)("errors").Elements.First to Text is RobotState.Unclear
+	reason = state.arm.failure + state.warning
+	hasFailed = reason is not ""
+	started = JsonWriter.Object.With("errors", hasFailed then JsonWriter.Array.With(reason) else JsonWriter.Array).With(
+		statusField, hasFailed then "Failed" else state.isReady then "Ready" else "Initializing")
+	found = started.With("ip", local).With("servo_motors", 6).With("dc_motor", true)
+	light = state.isStopped then halted else hasFailed then RobotState.Faulted else Light
+	shown = found.With("color", LightRequest.Write(light)).With("vision_ip", local)
+	if state.isNext is false
+		return shown
+	halts = shown.With(stoppedField, state.isStopped).With(neededField, state.isStopped or state.warning is not "")
+	used = halts.With("connected", state.connection.token is not "").With("yours", state.connection.isCaller)
+	used.With("connected_seconds", state.connection.Seconds(state.arm.now))
+Light Texts
+	Sample.Light is RobotState.Start.color and RobotReport(RobotState(isReady = false)).Light is starting
+	state.isReady then state.color else starting
+Gripper(path Text) HttpReply
+	Sample.Gripper("/identify_gripper").body is "{\"detected\":true,\"gripper\":3,\"gripperHeight\":237.55}"
+	Sample.Gripper("/calibrate_gripper").body is "{\"message\":\"Gripper calibration started\"}"
+	if path is RobotState.CalibratePath
+		return HttpReply(HttpReply.Fine, JsonWriter.Object.With("message", "Gripper calibration started").text)
+	found = JsonWriter.Object.With("detected", true).With("gripper", ParameterSet.WristAxes)
+	HttpReply(HttpReply.Fine, found.With("gripperHeight", state.parameters.Geometry.gripperHeight).text)

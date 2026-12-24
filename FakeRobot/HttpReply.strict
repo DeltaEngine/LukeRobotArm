@@ -13,6 +13,9 @@ constant Empty = HttpReply(Fine)
 Failed(code Number, reason Text) HttpReply
 	HttpReply.Failed(400, "No").body is "{\"error\":\"No\"}"
 	HttpReply(code, JsonWriter.Object.With("error", reason).text)
+Say(message Text) HttpReply
+	HttpReply.Say("Hi").body is "{\"message\":\"Hi\"}"
+	HttpReply(Fine, JsonWriter.Object.With("message", message).text)
 Written Text
 	HttpReply(200, "{}").Written.StartsWith("HTTP/1.1 200 Status\r\nContent-Type: application/json\r\n")
 	HttpReply(200, "{}").Written.IndexOf("Content-Length: 2\r\n") > 0

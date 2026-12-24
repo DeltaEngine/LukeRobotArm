@@ -9,6 +9,11 @@ has isHalted = false
 constant Lasting = 300
 constant Nobody = Connection
 constant First = Nobody.Begin(10)
+constant HaltField = "halt_after"
+constant wrongHalt = "The body can only be {\"halt_after\": 3 to 300 seconds}"
+constant shortest = 3
+constant minute = 60
+constant freeing = ". It becomes free when the other client disconnects or has not called for 5 minutes"
 constant Watched = Nobody.Begin(10, 5)
 Begin(now Number, seconds = 0) Connection
 	First.token is "fake0001" and First.since is 10
@@ -23,8 +28,7 @@ Call(given Text, now Number) Connection
 	First.Call("fake0001", 50).isCaller and First.Call("fake0001", 50).lastCall is 50
 	First.Call("fake0002", 50).isCaller is false and First.Call("fake0002", 50).lastCall is 10
 	Nobody.Call("", 50).isCaller is false
-	isKnown = token is not "" and given is token
-	if isKnown
+	if token is not "" and given is token
 		return Connection(value, lastCall = now, lastSign = now, isHalted = false, isCaller = true)
 	Connection(value, isCaller = false)
 IsSilent(now Number) Boolean
@@ -34,7 +38,8 @@ IsSilent(now Number) Boolean
 At(now Number, isBusy Boolean) Connection
 	First.At(309, false) is First and First.At(310, false).token is ""
 	First.At(310, true).lastCall is 310
-	Watched.At(15, false).isHalted and Watched.At(15, false).IsSilent(16) is false and Watched.At(15, false).token is "fake0001"
+	Watched.At(15, false).isHalted and Watched.At(15, false).IsSilent(16) is false
+	Watched.At(15, false).token is "fake0001"
 	if token is ""
 		return value
 	if IsSilent(now)
@@ -43,3 +48,21 @@ At(now Number, isBusy Boolean) Connection
 Seconds(now Number) Number
 	First.Seconds(15.5) is 5 and Nobody.Seconds(15.5) is 0
 	token is "" then 0 else (now - since).Floor
+HaltAfter(body Text) Number
+	Connection.HaltAfter("") is 0 and Connection.HaltAfter("{\"halt_after\":10}") is 10
+	Connection.HaltAfter("{\"halt_after\":2}") is Error(wrongHalt)
+	Connection.HaltAfter("{\"halt_after\":301}") is Error
+	Connection.HaltAfter("{\"halt_afer\":10}") is Error and Connection.HaltAfter("{") is Error
+	if body is "" or body is "{}"
+		return 0
+	read = Json(body)
+	if read is Error or read.Keys.Length is not 1
+		return Error(wrongHalt)
+	seconds = read(HaltField).text to Number
+	seconds is Error or seconds < shortest or seconds > Lasting then Error(wrongHalt) else seconds
+InUse(now Number) HttpReply
+	First.InUse(20).body.IndexOf("less than a minute") > 0 and First.InUse(135).body.IndexOf("for 2 minutes.") > 0
+	minutes = (Seconds(now) / minute).Floor
+	shown = minutes is 0 then "less than a minute" else minutes + (minutes is 1 then " minute" else " minutes")
+	HttpReply(HttpReply.Conflict, JsonWriter.Object.With("error", "In use for " + shown + freeing).With(
+		"in_use_seconds", Seconds(now)).text)

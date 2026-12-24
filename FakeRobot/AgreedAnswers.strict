@@ -1,0 +1,52 @@
+has contract
+constant agreedFile = "Contract/Robot.json"
+constant states = ("starting", "ready", "moving", "nobody is connected", "stopped", "waiting after a restart", "column stalled")
+constant ways = ("/fake/next /fake/starting", "/fake/next", "/fake/next /move", "/fake/next", "/fake/next /stop", "/fake/waiting", "/fake/stalled")
+constant far = "{\"commands\":[{\"type\":\"joints\",\"j1\":90,\"j2\":90,\"p\":300}]}"
+constant Alone = AgreedAnswers(Contract(-1, Json("{}")))
+constant asked = Json("{\"method\":\"GET\",\"path\":\"/status\",\"status\":200}")
+Problems Texts slow
+	Alone.Problems.Length > states.Length
+	agreed = Json(File(agreedFile).ReadText)
+	mutable varied = List(Text)
+	for agreed("varies").Elements
+		varied = varied + (value to Text)
+	mutable found = List(Text)
+	for agreed("states").Elements
+		found = found + Visit(value, varied)
+	found
+Visit(state Json, varied Texts) Texts slow
+	Alone.Visit(Json("{\"given\":\"asleep\"}"), List(Text)) is (List(Text) + "no way to the state asleep")
+	given = state("given") to Text
+	place = states.Index(given)
+	if place < 0
+		return List(Text) + ("no way to the state " + given)
+	ignore(contract.Restart)
+	steps = ways(place).Split(" ")
+	started = contract.Expect(Contract.Fine, Contract.Post, steps.First)
+	asking = AgreedAnswers(contract.Join(state(Contract.TokenField).text is "false"))
+	started + asking.Reach(steps) + asking.Keep(state("exchanges"), varied, given)
+Reach(steps Texts) Texts slow
+	Alone.Reach(("/fake/next", "/move")).Length is 1
+	mutable found = List(Text)
+	for steps
+		if index > 0
+			found = found + contract.Expect(Contract.Fine, Contract.Post, value, value is Contract.MovePath then far else "")
+	found
+Keep(exchanges Json, varied Texts, given Text) Texts slow
+	Alone.Keep(Json("[{\"method\":\"GET\",\"path\":\"/status\",\"status\":200}]"), List(Text), "ready").Length is 1
+	mutable found = List(Text)
+	for exchanges.Elements
+		wrong = Exchange(value, varied, given)
+		if wrong is not ""
+			found = found + wrong
+	found
+Exchange(expected Json, varied Texts, given Text) Text slow
+	Alone.Exchange(asked, List(Text), "ready") is "ready: /status  gives 0"
+	path = expected("path") to Text
+	body = expected("body").text
+	response = contract.Ask(expected("method") to Text, path, body)
+	place = given + ": " + path + " " + body
+	if response.status is not expected(Contract.StatusField) to Number
+		return place + Contract.Gives + response.status
+	Agreement(varied).Find(Json(response.body), expected("answer"), place)

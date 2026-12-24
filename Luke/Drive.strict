@@ -32,7 +32,8 @@ Step Drive
 Fastest(index Number) Number
 	Going.Fastest(0).IsNearlyEqual(131.8359) and Standing.Fastest(1).IsNearlyEqual(85.69336)
 	Going.Fastest(2) is 144.9 and Going.Fastest(6).IsNearlyEqual(64.9913)
-	Drive(Going, percentage = 5).Fastest(2) is slowestColumn and Drive(Going, percentage = 20).Fastest(2).IsNearlyEqual(28.98)
+	Drive(Going, percentage = 5).Fastest(2) is slowestColumn
+	Drive(Going, percentage = 20).Fastest(2).IsNearlyEqual(28.98)
 	share = percentage / 100
 	if index is Limits.ColumnIndex
 		return (columnSpeed * geometry.DcSpeedFactor * share).Maximum(slowestColumn)
