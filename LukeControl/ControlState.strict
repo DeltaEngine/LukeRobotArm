@@ -27,7 +27,8 @@ Connect(parameters Text) ControlState
 	Other.Highest(2) is 400 and Other.Hand.DistanceTo(Start.Hand) > 5 and Other.source is Measured
 	Other.Connect("") is Start and Start.Connect("{}").message is "The robot gives no valid baseHeight"
 	Other.Turn(1, 40).Connect(Geometry.Other.text) is Other.Turn(1, 40)
-	Start.Connect(robot.reply.body).Highest(2) is 420 and Start.Connect(robot.reply.body).arm.limits.geometry.armOneLength is 310
+	Start.Connect(robot.reply.body).Highest(2) is 420
+	Start.Connect(robot.reply.body).arm.limits.geometry.armOneLength is 310
 	if parameters is ""
 		return Of(SimulatedArm.Lengths, Simulated)
 	read = Geometry.Read(Json(parameters))

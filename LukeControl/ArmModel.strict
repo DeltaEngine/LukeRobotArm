@@ -16,7 +16,8 @@ constant armOneWidth = 56
 constant armTwoWidth = 48
 constant hingeSize = Vector3(32, 32, 40)
 constant jointSize = Vector3(28, 28, 36)
-constant rollSize = Vector3(22, 22, wristDrop)
+constant rollRise = 6
+constant rollSize = Vector3(22, 22, wristDrop + rollRise)
 constant pivotSize = Vector3(30, 52, 24)
 constant turnerSize = Vector3(20, 20, 16)
 constant palmSize = Vector3(40, 76, 56)
@@ -77,7 +78,7 @@ Arms List(Part)
 	half = geometry.ArmTwoLength / 2
 	two = Part(false, Elbow * Matrix.Translation(Vector3(half, 0, -beam / 2)), Vector3(half * 2, armTwoWidth, beam), Light)
 	joint = Part(true, Elbow * Up(-beam / 2), jointSize, Light)
-	(one, hinge, two, joint, Part(true, Wrist * Up(-wristDrop / 2), rollSize, Dark))
+	(one, hinge, two, joint, Part(true, Wrist * Up((rollRise - wristDrop) / 2), rollSize, Dark))
 Gripper List(Part)
 	Resting.Gripper.Length is 5
 	turner = Part(true, Holder * Up(-turnerSize.Z), turnerSize, Dark)

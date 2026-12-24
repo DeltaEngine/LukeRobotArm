@@ -30,7 +30,7 @@ const pageMap: Record<string, () => HTMLElement> = {
 if (import.meta.env.DEV) {
   pageMap.simulator = () => {
     const frame = document.createElement('iframe');
-    frame.src = '/simulator/LukeControl.html';
+    frame.src = `/simulator/LukeControl.html${import.meta.env.MODE === 'fake' ? '?robot=/robot' : ''}`;
     frame.title = 'Simulated Luke robot arm';
     frame.style.cssText = 'display:block;width:100%;height:100%;min-height:80dvh;border:0';
     return frame;

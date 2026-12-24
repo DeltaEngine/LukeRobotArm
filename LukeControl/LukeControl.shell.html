@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta content="width=device-width,initial-scale=1,viewport-fit=cover" name="viewport" />
+		<title>Luke Control</title>
+		<style>
+			:root { color-scheme: dark; --text: #dde3ea; --dim: #8b96a5; --line: #2a313a; --mark: #f28021; --panel: #14181d; }
+			* { box-sizing: border-box; }
+			html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #1a1d22; color: var(--text); font: 14px/1.35 system-ui, sans-serif; }
+			body { display: grid; grid-template: 100% / 1fr 320px; }
+			#stage { position: relative; min-width: 0; min-height: 0; }
+			#canvas { display: block; width: 100%; height: 100%; outline: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+			#top { position: absolute; left: 12px; right: 110px; top: 10px; pointer-events: none; }
+			#State { font-size: 18px; font-weight: 600; }
+			#Message { color: #ff9d8a; min-height: 1.35em; }
+			#stage button { position: absolute; right: 10px; top: 10px; }
+			aside { display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); min-height: 0; }
+			#joints { flex: 1; overflow-y: auto; padding: 10px 14px; }
+			label { display: grid; grid-template-columns: 1fr auto; padding: 5px 0; }
+			label output { font-variant-numeric: tabular-nums; }
+			label input { grid-column: 1 / 3; width: 100%; height: 26px; margin: 0; accent-color: var(--mark); }
+			small { color: var(--dim); }
+			#places { color: var(--dim); font-variant-numeric: tabular-nums; margin-top: 8px; }
+			#buttons { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+			button { font: inherit; min-height: 44px; color: var(--text); background: #232a32; border: 1px solid #39434f; border-radius: 8px; cursor: pointer; }
+			#buttons button { grid-column: span 2; }
+			#buttons #Move, #buttons #Stop { grid-column: span 3; font-weight: 600; }
+			#Move { opacity: 0.45; }
+			#Move.marked { opacity: 1; background: var(--mark); border-color: var(--mark); color: #111; }
+			#Stop { background: #a62626; border-color: #a62626; color: #fff; }
+			#error { position: fixed; inset: auto 0 0; background: #a62626; padding: 10px; }
+			@media (orientation: portrait) {
+				body { grid-template: 1fr minmax(0, 50%) / 100%; }
+				aside { border-left: 0; border-top: 1px solid var(--line); }
+				#joints { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; align-content: start; }
+				#places { grid-column: 1 / 3; }
+				#buttons { order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
+			}
+		</style>
+	</head>
+	<body>
+		<div id="stage">
+			<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+			<div id="top"><div id="State">Loading</div><div id="Message"></div></div>
+			<button data-click="View">Reset view</button>
+		</div>
+		<aside>
+			<div id="joints"><div id="places"><div id="Source"></div><div>Hand: <span id="Hand"></span></div><div>Goal: <span id="Goal"></span></div></div></div>
+			<div id="buttons">
+				<button data-click="Move" id="Move">Move</button><button data-click="Stop" id="Stop">Stop</button>
+				<button data-click="Home">Home</button><button data-click="Open">Open</button><button data-click="Close">Close</button>
+			</div>
+		</aside>
+		<script>
+			const canvas = document.getElementById("canvas");
+			const send = (name, value) => {
+				const lines = (Module.pageClicked ||= []);
+				if (value === undefined) return lines.push(name);
+				Module.pageClicked = lines.filter(line => !line.startsWith(name + ":")).concat(name + ":" + value);
+			};
+			const names = ["Base °", "Arm °", "Column mm", "Wrist roll °", "Wrist pitch °", "Wrist yaw °", "Gripper %"];
+			const slider = (id, name) => {
+				const label = document.createElement("label");
+				label.innerHTML = `<span>${name}</span><output id="${id}"></output><input type="range" step="1" aria-label="${name}">`;
+				document.getElementById("places").before(label);
+				const [, output, input] = label.children;
+				let held = false;
+				input.onpointerdown = () => held = true;
+				input.onpointerup = input.onpointercancel = () => held = false;
+				input.oninput = () => send(id, input.value);
+				new MutationObserver(() => held || (input.value = output.textContent)).observe(output, { childList: true, characterData: true, subtree: true });
+				return input;
+			};
+			names.forEach((name, index) => {
+				const input = slider("Joint" + index, name), range = document.createElement("i");
+				range.id = "Range" + index;
+				range.hidden = true;
+				input.after(range);
+				new MutationObserver(() => {
+					[input.min, input.max] = range.textContent.split(" ");
+					input.value = document.getElementById("Joint" + index).textContent;
+				}).observe(range, { childList: true });
+			});
+			Object.assign(slider("Speed", "Speed %"), { min: 1, max: 100 });
+			document.querySelectorAll("[data-click]").forEach(button => button.onclick = () => send(button.dataset.click));
+			// ?robot=<path of the robot API on this site>: only its lengths are read, nothing is ever sent to it.
+			const robot = new URLSearchParams(location.search).get("robot");
+			let lengths = "";
+			const readLengths = async () => {
+				let read = "";
+				try {
+					const answer = await fetch(robot + "/parameters", { signal: AbortSignal.timeout(3000) });
+					if (answer.ok) read = JSON.stringify(await answer.json());
+				} catch { }
+				if (read !== lengths) send("Parameters", lengths = read);
+				setTimeout(readLengths, 5000);
+			};
+			if (robot?.startsWith("/")) readLengths();
+			const failed = text => {
+				const bar = document.getElementById("error") ?? document.body.appendChild(Object.assign(document.createElement("div"), { id: "error" }));
+				bar.textContent = text;
+			};
+			window.addEventListener("error", event => failed(event.message));
+			var Module = { canvas, onAbort: reason => failed("Error: " + reason) };
+		</script>
+		{{{ SCRIPT }}}
+	</body>
+</html>

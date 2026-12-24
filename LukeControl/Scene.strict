@@ -1,0 +1,70 @@
+has program Number
+has box Number
+has round Number
+has ring Number
+constant inputs = "#version 330 core\nlayout(location=0) in vec3 position; layout(location=1) in vec3 normal; uniform mat4 viewProjection; uniform mat4 model; out vec3 facing; "
+constant placed = "void main(){ facing=mat3(model)*normal; gl_Position=viewProjection*model*vec4(position,1.0); }"
+constant outputs = "#version 330 core\nin vec3 facing; uniform vec4 tint; out vec4 result; "
+constant lit = "void main(){ vec3 n=normalize(facing); float sun=max(dot(n,normalize(vec3(0.45,-0.55,0.75))),0.0); float sky=0.5+0.5*n.z; "
+constant toned = "vec3 color=tint.rgb*(0.28+0.27*sky+0.55*sun); result=vec4(color*tint.a,tint.a); }"
+constant widths = (3, 3)
+constant tones = (0.16, 0.18, 0.21, 0.82, 0.84, 0.86, 0.95, 0.5, 0.13)
+constant background = ColorValue(0.1, 0.115, 0.135)
+constant floorTone = (0.2, 0.22, 0.25, 1)
+constant reachTone = (0.3, 0.75, 1, 0.16)
+constant refusedTone = (1, 0.25, 0.2, 0.3)
+constant handleTone = (0.35, 0.85, 1, 0.75)
+constant pathTone = (0.35, 0.85, 1, 0.9)
+constant ghostAlpha = 0.38
+constant floorSize = Vector3(620, 620, 6)
+constant discSize = Vector3(26, 26, 8)
+constant stalkSize = Vector3(4, 4, 60)
+constant dotSize = Vector3(5, 5, 5)
+constant railRadius = 3
+Create Scene slow
+	shader = Gpu.Program(inputs + placed, outputs + lit + toned)
+	Scene(shader, Load(Shape.Box), Load(Shape.Cylinder), Load(Shape.Ring(1, 2)))
+Load(shape) Number slow
+	Gpu.Buffer(shape.vertices, shape.Indices, widths)
+Draw(camera Camera3D, state ControlState) slow
+	NativeDraw.Clear(background.Red, background.Green, background.Blue, 1)
+	Gpu.State(2, 0)
+	Gpu.Uniform(program, "viewProjection", camera.ViewProjection.values)
+	Put(true, ArmModel.Up(-floorSize.Z / 2), floorSize, floorTone)
+	Arm(ArmModel(state.arm.drive.joints, state.arm.limits.geometry), 1)
+	Gpu.State(1, 1)
+	if state.IsPending
+		Arm(ArmModel(state.goal, state.arm.limits.geometry), ghostAlpha)
+		Dots(state.path)
+	Reach(state)
+	Handles(state.Hand)
+Arm(model ArmModel, alpha Number) slow
+	for model.Parts
+		Put(value.IsRound, value.place, value.size, tones.Slice(value.Tone * 3, 3) + alpha)
+Dots(path List(Vector3)) slow
+	for path
+		Put(false, Matrix.Translation(value), dotSize, pathTone)
+Reach(state ControlState) slow
+	geometry = state.arm.limits.geometry
+	hand = state.Hand
+	arm = geometry.ArmOne(state.goal.column)
+	shape = Shape.Ring((arm - geometry.ArmTwoLength).Absolute, arm + geometry.ArmTwoLength)
+	Gpu.Update(ring, shape.vertices, shape.Indices)
+	low = geometry.Height(0)
+	high = geometry.Height(geometry.MovableZDistance)
+	middle = Matrix.Translation(Vector3(hand.X, hand.Y, (low + high) / 2))
+	Put(true, middle, Vector3(railRadius, railRadius, high - low), handleTone)
+	Gpu.State(3, 1)
+	Paint(ring, ArmModel.Up(hand.Z), state.message is "" then reachTone else refusedTone)
+Handles(hand Vector3) slow
+	Gpu.State(2, 1)
+	lift = hand + Vector3.UnitZ * Grab.LiftDistance
+	Put(true, Matrix.Translation(hand), discSize, handleTone)
+	Put(true, Matrix.Translation(lift), stalkSize, handleTone)
+	Put(true, Matrix.Translation(lift), discSize, handleTone)
+Put(isRound Boolean, place Matrix, size Vector3, tint Numbers) slow
+	Paint(isRound then round else box, Part(isRound, place, size, 0).Model, tint)
+Paint(buffer Number, model Matrix, tint Numbers) slow
+	Gpu.Uniform(program, "model", model.values)
+	Gpu.Uniform(program, "tint", tint)
+	Gpu.Draw(program, buffer, List(Number))

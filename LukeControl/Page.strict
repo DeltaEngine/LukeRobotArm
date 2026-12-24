@@ -1,0 +1,44 @@
+has state = ControlState.Start
+constant joint = "Joint"
+constant GripStep = 100
+constant Sample = Page(ControlState.Start)
+Apply(line Text) ControlState
+	Sample.Apply("Joint1:40").goal.arm is 40 and Sample.Apply("Speed:30").speed is 30
+	Sample.Apply("Joint1:40").IsPending and Page(Sample.Apply("Joint1:40")).Apply("Move").IsPending is false
+	Sample.Apply("Open").goal.grip is 100 and Sample.Apply("Close").goal.grip is 0
+	Sample.Apply("Unknown") is ControlState.Start and Sample.Apply("Joint9:1") is ControlState.Start
+	mark = line.IndexOf(":")
+	if mark > 0
+		return Set(line.Substring(0, mark), line.Substring(mark + 1, line.Length - mark - 1))
+	if line is
+		"Move" then state.Move
+		"Stop" then state.Stop
+		"Home" then state.Home
+		"Open" then state.Turn(Limits.GripIndex, GripStep)
+		"Close" then state.Turn(Limits.GripIndex, 0)
+		else state
+Set(name Text, given Text) ControlState
+	Sample.Set("Speed", "200").speed is 100 and Sample.Set("Speed", "0").speed is 1
+	Sample.Set("Joint2", "10").goal.column is 10
+	Sample.Set("Parameters", Geometry.Other.text).Highest(2) is 400
+	if name is "Parameters"
+		return state.Connect(given)
+	amount = given to Number
+	if name is "Speed"
+		return ControlState(state, speed = amount.Clamp(1, GripStep)).Aim(state.goal, "")
+	index = "0123456".IndexOf(name(name.Length - 1))
+	name.StartsWith(joint) and index >= 0 then state.Turn(index, amount) else state
+Show slow
+	WebPage.Show("State", state.State)
+	WebPage.Show("Source", state.source)
+	WebPage.Show("Message", state.message)
+	WebPage.Show("Hand", Place(state.arm.Hand))
+	WebPage.Show("Goal", Place(state.Hand))
+	WebPage.Show("Speed", state.speed + "")
+	WebPage.Mark("Move", state.IsPending)
+	for state.goal.Numbers
+		WebPage.Show(joint + index, value.Round + "")
+		WebPage.Show("Range" + index, state.Lowest(index).Round + " " + state.Highest(index).Round)
+Place(hand Vector3) Text
+	Page.Place(Vector3(1.4, -2, 3)) is "x 1, y -2, z 3 mm"
+	"x " + hand.X.Round + ", y " + hand.Y.Round + ", z " + hand.Z.Round + " mm"

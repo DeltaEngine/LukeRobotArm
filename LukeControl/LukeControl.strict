@@ -1,0 +1,61 @@
+has state = ControlState.Start
+has orbit = Orbit.Start
+has grab = Grab.Idle
+has pointer = Vector2.Zero
+has isDown = false
+has spread = 0
+has elapsed = 0
+constant overview = Camera3D(Vector3(0, -1500, 700), Orbit.Center, Size(1280, 720), Degrees(35), 50, 8000)
+constant title = "LukeControl"
+constant wheelStep = 0.12
+constant fastest = 3
+Run(abortAfterFrame Number = 0)
+	screen = overview.screen
+	LukeControl(ControlState.Start).Play(GameApplication.Opened(screen.Width, screen.Height, title, abortAfterFrame))
+Play(application GameApplication) slow
+	scene = Scene.Create
+	mutable app = application.Begun
+	mutable control = value
+	for as long as app.IsRunning
+		pixels = Window.Size(app.handle)
+		if pixels(0) > 0 and pixels(1) > 0
+			control = control.Frame(app, Size(pixels(0), pixels(1)))
+			scene.Draw(control.Camera(Size(pixels(0), pixels(1))), control.state)
+		app = app.Present
+	app.FinishSilent
+Frame(app GameApplication, screen Size) LukeControl slow
+	pointed = Listen(WebPage.Clicked).Point(InputSnapshot.Read(app.handle), Camera(screen))
+	Page(pointed.state).Show
+	pointed.Advance(app.Elapsed)
+Camera(screen Size) Camera3D
+	LukeControl(ControlState.Start).Camera(Size(800, 600)).screen is Size(800, 600)
+	Camera3D(overview, eye = orbit.Eye(screen.Width / screen.Height), screen = screen)
+Listen(lines Text) LukeControl
+	LukeControl(ControlState.Start).Listen("Joint1:40\nMove").state.sent.arm is 40
+	LukeControl(ControlState.Start, orbit = Orbit(0)).Listen("View").orbit is Orbit.Start
+	mutable next = state
+	for lines.Split("\n")
+		next = Page(next).Apply(value)
+	LukeControl(value, state = next, orbit = "View" is in lines.Split("\n") then Orbit.Start else orbit)
+Advance(now Number) LukeControl
+	LukeControl(ControlState.Start).Advance(0.05).state.arm.now.IsNearlyEqual(0.05)
+	LukeControl(value, state = state.After(now - elapsed), elapsed = now)
+Point(input InputSnapshot, camera Camera3D) LukeControl
+	LukeControl(ControlState.Start).Point(InputSnapshot(InputSnapshot.Empty, wheel = 1), overview).orbit.distance < 1500
+	if input.touches.Length > 1
+		return Pinch(input.touches(0).DistanceTo(input.touches(1)))
+	zoomed = LukeControl(value, orbit = orbit.Zoom(1 + input.wheel.Clamp(-fastest, fastest) * wheelStep), spread = 0)
+	place = input.Pointer
+	if input.IsPointerDown is false or spread > 0
+		return LukeControl(zoomed, isDown = false, pointer = place)
+	ray = camera.Pick(place)
+	isDown then zoomed.Drag(ray, place) else LukeControl(
+		zoomed, isDown = true, pointer = place, grab = Grab.Start(ray, state.Hand))
+Pinch(apart Number) LukeControl
+	LukeControl(ControlState.Start, spread = 100).Pinch(200).orbit.distance is 750
+	LukeControl(value, orbit = spread > 0 then orbit.Zoom(apart / spread) else orbit, spread = apart, isDown = false)
+Drag(ray, place Vector2) LukeControl
+	LukeControl(ControlState.Start).Drag(Ray.Down, Vector2(100, 0)).orbit.turn is 0
+	if grab.kind is Grab.None
+		return LukeControl(value, orbit = orbit.Drag(place - pointer), pointer = place)
+	place is pointer then value else LukeControl(value, state = state.Reach(grab.Move(ray, state.Hand)), pointer = place)
