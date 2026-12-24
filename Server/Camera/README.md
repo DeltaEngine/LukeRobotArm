@@ -53,7 +53,8 @@ curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H 
 ## Use
 
 Open http://vision-xxxxxx.local (the last six digits of the hardware address) for the description of the
-API. The picture is on port 81.
+API. The picture is at http://vision-xxxxxx.local/picture. That page opens it again by itself after a gap. The bare stream
+is on port 81. Three can look at the same time, the next one is told that the picture is in use.
 
 Everybody may look, but only one client at a time can change something: `POST /connect` gives a token for the header
 `Authorization: Bearer <token>`, as on the robot. This connection is separate from the one of the robot. Voice commands

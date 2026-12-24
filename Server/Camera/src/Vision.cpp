@@ -1,5 +1,6 @@
 #include "Vision.h"
 #include "StreamDoor.h"
+#include "Viewers.h"
 #include "WebServer.h"
 #include "debug.h"
 
@@ -16,25 +17,27 @@ ESPVideoClass video;
 ESPVideoCaptureDevClass capture_dev;
 
 
+static Viewers viewers;
+
 static esp_err_t stream_handler(httpd_req_t *req)
 {
-  esp_err_t res = ESP_OK;
-  char part_buf[128];
   String page;
   if (!openStream(req, page))
     return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Only this module and lukerobotarm.com show the pictures");
-  res = httpd_resp_set_type(req, _STREAM_CONTENT_TYPE);
-  if (res != ESP_OK) return res;
   if (page.length())
 	{
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", page.c_str());
     httpd_resp_set_hdr(req, "Vary", "Origin");
   }
-  httpd_resp_set_hdr(req, "Cache-Control", "no-store, no-cache, must-revalidate");
+  return viewers.join(req, _STREAM_CONTENT_TYPE, _STREAM_BOUNDARY);
+}
+
+static void sendPictures(void *)
+{
   uint32_t last_frame_time = 0;
   while (true)
 	{
-    if (!capture_dev.isOpened() || !capture_dev.isCaptureStarted() ||
+    if (!viewers.any() || !capture_dev.isOpened() || !capture_dev.isCaptureStarted() ||
         jpeg_encoder == NULL || jpeg_buffer == nullptr)
 		{
       vTaskDelay(pdMS_TO_TICKS(10));
@@ -79,22 +82,8 @@ static esp_err_t stream_handler(httpd_req_t *req)
       Serial.printf("[Stream Stats] Encoded Size: %u KB | HW Encode Time: %lu ms\n",
                     out_jpeg_size / 1024, millis() - t_start);
     }
-    if (enc_err == ESP_OK && out_jpeg_size > 0)
-		{
-      res = httpd_resp_send_chunk(req, _STREAM_BOUNDARY, strlen(_STREAM_BOUNDARY));
-				if (res == ESP_OK)
-				{
-					size_t hlen = snprintf(part_buf, sizeof(part_buf), "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", out_jpeg_size);
-					res = httpd_resp_send_chunk(req, part_buf, hlen);
-				}
-				if (res == ESP_OK)
-				{
-					res = httpd_resp_send_chunk(req, (const char *)jpeg_buffer, out_jpeg_size);
-				}
-		}
-    if (res != ESP_OK) break;
+    if (enc_err == ESP_OK && out_jpeg_size > 0) viewers.show(_STREAM_BOUNDARY, jpeg_buffer, out_jpeg_size);
   }
-  return res;
 }
 
 bool setupCameraAndEncoder()
@@ -159,7 +148,7 @@ void startCameraServer()
   config.ctrl_port = 32769;
 	config.stack_size = 10240;
   config.recv_wait_timeout = 5;
-  config.send_wait_timeout = 5;
+  config.send_wait_timeout = 2;
   config.lru_purge_enable = true;
   httpd_uri_t index_uri = {};
   index_uri.uri      = "/";
@@ -169,6 +158,7 @@ void startCameraServer()
   if (httpd_start(&stream_httpd, &config) == ESP_OK)
 	{
     httpd_register_uri_handler(stream_httpd, &index_uri);
+    xTaskCreate(sendPictures, "pictures", 8192, nullptr, 5, nullptr);
     DebugPrint("[HTTP] Streaming server active on port 81 (/)\n");
   }
 }

@@ -1,4 +1,5 @@
 #include "WebServer.h"
+#include "PicturePage.h"
 #include "OwnNames.h"
 #include "OpenApi.h"
 #include <cmath>
@@ -67,6 +68,7 @@ void WebServer::initialize()
 	connection = new Connection(server, {needsToken, [this]() { return updatePage.running(); }, nullptr});
 	server.addHandler(connection);
 	updatePage.begin(server);
+	server.on("/picture", AsyncWebRequestMethod::HTTP_GET, [](AsyncWebServerRequest *request) { request->send(200, "text/html", picturePage); });
 	setupEndpoints();
 	server.begin();
 }
