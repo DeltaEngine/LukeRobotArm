@@ -1,4 +1,5 @@
 #include "WebServer.h"
+#include "OwnNames.h"
 #include "OpenApi.h"
 #include "setup.h"
 #include <WiFi.h>
@@ -248,6 +249,7 @@ bool WebServer::refuseWhileMoving(AsyncWebServerRequest *request)
 
 void WebServer::initialize()
 {
+	server.addHandler(new OwnNames({"luke", mac}));
 	updatePage.begin(server,
 		[this](bool begins) -> const char *
 		{

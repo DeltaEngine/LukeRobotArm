@@ -318,6 +318,8 @@ void setupOTA()
 
 void setupWebServer()
 {
+	// First, so that its check of the names stands before every address
+	webServer.initialize();
 	// The camera calls this after it resolves luke.local. Not a user-facing route.
 	server.on("/register_vision", HTTP_GET,
 		[](AsyncWebServerRequest *request)
@@ -328,7 +330,6 @@ void setupWebServer()
 			Serial.printf("Vision registered from %s\n", address.toString().c_str());
 			request->send(200, "text/plain", "ok");
 		});
-	webServer.initialize();
 }
 
 static bool validVisionPing(const esp_now_recv_info_t *info, const uint8_t *data, int length)
