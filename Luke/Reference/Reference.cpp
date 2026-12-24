@@ -1,4 +1,4 @@
-// Prints reference values of the robot firmware "Luke Robot v3" as CSV, see Build.sh.
+// Prints reference values of the robot firmware in Server/Robot as CSV, see Build.sh.
 // The firmware files are compiled as they are, only the Arduino parts around them are replaced.
 #include <algorithm>
 #include <cstdio>
@@ -29,9 +29,13 @@ namespace lukeRobot
 		Luke() { _servo.servoInfo[0].centerPosition += SERVO_CALIBRATION_CONST * 2; }
 		bool isMotorDetected(byte) const { return true; }
 		bool columnAvailable(bool) const { return true; }
+		const char *columnError() const { return ""; }
 		bool isJointAngleValid(byte id, float angle) const;
 		bool validateJoints(const Command &command, JointParameters &joints, Coordinates &pose,
 			bool includePending, char *error, size_t size);
+		float reachableHeight(float z);
+		bool isReachable(float x, float y, float z);
+		Command pathPoint(const Command &command, const Coordinates &start, float progress);
 		bool validateCartesian(const Command &command, JointParameters &joints, Coordinates &pose,
 			bool checkPath, bool includePending, char *error, size_t size);
 	};
@@ -133,6 +137,12 @@ int main()
 				}
 	for (float x : {-300.f, 100.f, 300.f, 380.f})
 		for (float clearance : {155.f, 200.f, 300.f}) accept(0, 0, 185, Command::trajectory(x, 50, 100, clearance));
+	for (float clearance : {80.f, 137.f, 150.f, 200.f, 300.f})
+	{
+		accept(0, 0, 185, Command::trajectory(300, 200, 10, clearance));
+		accept(0, 0, 185, Command::trajectory(-200, 100, 20, clearance));
+		accept(0, 0, 185, Command::trajectory(300, 0, 50, clearance));
+	}
 	execute(30, 60, 185, Command::move(200, 200, 100));
 	execute(30, 60, 185, Command::move(900, 0, 100));
 	execute(30, 60, 185, Command::move(200, 200, 900));

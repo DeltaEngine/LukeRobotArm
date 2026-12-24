@@ -87,22 +87,10 @@ Accept(row Numbers) Number
 	Sample.Accept((0, 90, 185, 900, 0, 60, NoClearance, 1, 0, 0, 0)) is 0
 	if IsRefused(row)
 		return 0
-	if row(7) is 0
-		return IsEased(row) then 0 else mismatch
-	Plan(row).Position.DistanceTo(arms.Forward(Joints(row(8), row(9), row(10))))
+	row(7) is 0 then mismatch else Plan(row).Position.DistanceTo(arms.Forward(Joints(row(8), row(9), row(10))))
 IsRefused(row Numbers) Boolean
 	Sample.IsRefused((0, 90, 185, 900, 0, 60, NoClearance, 1, 0, 0, 0))
 	Plan(row) is Error
-IsEased(row Numbers) Boolean
-	Sample.IsEased((0, 0, 185, 381.3, 2.1, 152, 165, 0, 0, 0, 0))
-	Sample.IsEased((0, 60, 185, 300, 100, 152, 155, 0, 0, 0, 0)) is false
-	command = Command.Trajectory(Point(row, 3), row(6))
-	path = Trajectory(arms.Forward(Pose(row)), command)
-	for Planner.PathSamples
-		point = path.Point((index + 1) / Planner.PathSamples)
-		if arms.Nearest(point).DistanceTo(point) > 0.01
-			return true
-	false
 Stricter Number
 	Sample.Stricter is 0
 	mutable refused = 0
