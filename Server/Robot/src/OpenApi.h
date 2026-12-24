@@ -2,9 +2,9 @@
 static const char openApiJSON[] = R"OPENAPI({
   "openapi": "3.0.3",
   "info": {
-    "version": "4.1.0",
+    "version": "5.0.0",
     "title": "Luke Robot API",
-		"description": "- `/status`: robot readiness, IP address, Vision IP for camera stream, available motors, errors, and last LED color.\n- `/position`: current XYZ position, named joint angles, gripper opening, last motion time, active command and pending motions.\n- `/move`: one motion with ordered trajectory, grip, cartesian or joint commands, from simple actions to complete pick-and-place tasks.\n- `/color`: LED color or animation. Examples for every command and LED mode appear below.\n- `/parameters`: read all geometry and motion parameters, or persist validated partial updates while idle.\n- `/identify_gripper`: detect attached gripper type.\n- `/calibrate_gripper`: start gripper calibration."
+		"description": "Everybody may read and everybody may `/stop`. Only one client at a time can change something: `/connect` gives it a token for the header `Authorization: Bearer <token>`, without it such a call is answered with 401. On this page press Authorize and enter the token.\n\n- `/connect`, `/disconnect`: begin and end the control of the robot.\n- `/status`: robot readiness, IP address, Vision IP for camera stream, available motors, errors, and last LED color.\n- `/position`: current XYZ position, named joint angles, gripper opening, last motion time, active command and pending motions.\n- `/move`: one motion with ordered trajectory, grip, cartesian or joint commands, from simple actions to complete pick-and-place tasks.\n- `/color`: LED color or animation. Examples for every command and LED mode appear below.\n- `/parameters`: read all geometry and motion parameters, or persist validated partial updates while idle.\n- `/identify_gripper`: detect attached gripper type.\n- `/calibrate_gripper`: start gripper calibration."
   },
   "paths": {
     "/.well-known/luke": {
@@ -28,7 +28,7 @@ static const char openApiJSON[] = R"OPENAPI({
                     "host": { "type": "string", "example": "Luke-A1B2C3.local" },
                     "ip": { "type": "string" },
                     "ready": { "type": "boolean", "description": "True when the robot has found its positions." },
-                    "api": { "type": "string", "example": "4.1.0" },
+                    "api": { "type": "string", "example": "5.0.0" },
                     "build": { "type": "string", "example": "0123abcd" }
                   }
                 }
@@ -55,9 +55,15 @@ static const char openApiJSON[] = R"OPENAPI({
                     "vision_ip",
                     "errors",
                     "color",
-                    "stopped"
+                    "stopped",
+                    "connected",
+                    "connected_seconds",
+                    "yours"
                   ],
                   "properties": {
+                    "connected": { "type": "boolean", "description": "Somebody controls the robot." },
+                    "connected_seconds": { "type": "integer", "description": "Since when, 0 when nobody is connected." },
+                    "yours": { "type": "boolean", "description": "True when this call came with the valid token." },
                     "errors": {
                       "items": {
                         "type": "string"
@@ -144,6 +150,9 @@ static const char openApiJSON[] = R"OPENAPI({
                 },
                 "example": {
                   "stopped": false,
+                  "connected": false,
+                  "connected_seconds": 0,
+                  "yours": false,
                   "errors": [],
                   "status": "Ready",
                   "dc_motor": 1,
@@ -210,9 +219,9 @@ static const char openApiJSON[] = R"OPENAPI({
                             "enum": [
                               "Base",
                               "Arm",
-                              "Hand rotation",
-                              "Hand pitch",
-                              "Gripper rotation",
+                              "Wrist roll",
+                              "Wrist pitch",
+                              "Wrist yaw",
                               "Gripper"
                             ]
                           },
@@ -337,6 +346,7 @@ static const char openApiJSON[] = R"OPENAPI({
     },
     "/move": {
       "post": {
+        "security": [{ "token": [] }],
         "summary": "Issue one motion with ordered commands",
         "requestBody": {
           "required": true,
@@ -487,6 +497,7 @@ static const char openApiJSON[] = R"OPENAPI({
     },
     "/color": {
       "post": {
+        "security": [{ "token": [] }],
         "responses": {
           "200": {
             "description": "Color command issued. The response body is empty. The robot does not report whether the LEDs changed. A robot fault keeps the blinking red indicator, so the new color is not applied until that fault is cleared."
@@ -561,6 +572,87 @@ static const char openApiJSON[] = R"OPENAPI({
         ]
       }
     },
+    "/connect": {
+      "post": {
+        "tags": [
+          "methods"
+        ],
+        "summary": "Begin to control the robot",
+        "description": "Only one client at a time. The connection ends with /disconnect, 5 minutes after the last call with the token and at every restart. A running movement or update keeps it. Calling it again with the token gives the same token.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "halt_after": { "type": "integer", "minimum": 3, "maximum": 300, "description": "The arm halts and forgets the waiting movements when no call with the token arrives for so many seconds. Without it all movements go on to their end." }
+                }
+              },
+              "example": { "halt_after": 10 }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "The body is wrong."
+          },
+          "200": {
+            "description": "Connected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["token", "expires_after_seconds", "halt_after"],
+                  "properties": {
+                    "token": { "type": "string", "description": "32 letters and digits. Keep it out of addresses and logs." },
+                    "expires_after_seconds": { "type": "integer", "example": 300 },
+                    "halt_after": { "type": "integer", "example": 10, "description": "0: never." }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The call comes from a web page that may not control the robot."
+          },
+          "409": {
+            "description": "Somebody else is connected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["error", "in_use_seconds"],
+                  "properties": {
+                    "error": { "type": "string" },
+                    "in_use_seconds": { "type": "integer" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/disconnect": {
+      "post": {
+        "security": [{ "token": [] }],
+        "tags": [
+          "methods"
+        ],
+        "summary": "End the control of the robot",
+        "description": "A running movement is halted and the waiting ones are gone. The robot is free for the next client at once.",
+        "responses": {
+          "200": {
+            "description": "Disconnected."
+          },
+          "401": {
+            "description": "The token is missing or no longer valid."
+          }
+        }
+      }
+    },
     "/stop": {
       "post": {
         "tags": [
@@ -577,6 +669,7 @@ static const char openApiJSON[] = R"OPENAPI({
     },
     "/release": {
       "post": {
+        "security": [{ "token": [] }],
         "tags": [
           "methods"
         ],
@@ -627,6 +720,7 @@ static const char openApiJSON[] = R"OPENAPI({
         }
       },
       "post": {
+        "security": [{ "token": [] }],
         "tags": [
           "methods"
         ],
@@ -784,6 +878,7 @@ static const char openApiJSON[] = R"OPENAPI({
     },
 		"/identify_gripper": {
 			"post": {
+        "security": [{ "token": [] }],
 				"tags": [
 					"methods"
 				],
@@ -833,6 +928,7 @@ static const char openApiJSON[] = R"OPENAPI({
 		},
 		"/calibrate_gripper": {
 			"post": {
+        "security": [{ "token": [] }],
 				"tags": [
 					"methods"
 				],
@@ -885,6 +981,9 @@ static const char openApiJSON[] = R"OPENAPI({
     }
   ],
   "components": {
+    "securitySchemes": {
+      "token": { "type": "http", "scheme": "bearer", "description": "The token from /connect" }
+    },
     "schemas": {
       "Command": {
         "oneOf": [

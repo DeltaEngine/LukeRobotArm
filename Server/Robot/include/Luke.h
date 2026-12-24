@@ -62,6 +62,7 @@ namespace lukeRobot
 		bool moving();
 		bool prepareRestart();
 		void updateEnded();
+		void cancel();
 		MotionResult release();
 		bool needsRelease() const
 		{
@@ -171,6 +172,7 @@ namespace lukeRobot
 		void notifyMotionWaiter(MotionQueue::Item &item);
 		void applyReplacement();
 		void applyStop();
+		void applyCancel();
 		void processMotion(char *error, size_t size);
 		void startMotionCommand(const Command &command, uint32_t now, char *error, size_t size);
 		bool advanceTrajectory(const Command &command, uint32_t now, char *error, size_t size);
@@ -198,6 +200,7 @@ namespace lukeRobot
 		Coordinates _measuredCartesian{NAN, NAN, NAN};
 		float _measuredColumn = NAN;
 		bool _replacePending = false;
+		bool _cancelPending = false;
 		std::atomic<bool> _stopPending{false};
 		uint32_t _activeId = 0, _commandStart = 0, _settledSince = 0, _progressTime = 0;
 		unsigned _activeCommand = 0;

@@ -40,19 +40,24 @@ All values are empty and may stay empty. To set some, create `include/MySettings
 
 ## Update without a cable
 
-Open http://luke.local/update, choose `firmware.bin` and enter the update password. The first update sets the
-password, every later one asks for it. Forgotten: connect USB and send the line `clear update password` with 115200 baud. The arm
+Open http://luke.local/update and choose `firmware.bin`. This is refused while somebody else is connected. The arm
 has to stand still, and it stays stopped until the new firmware runs.
-Without a browser (write letters outside of a-z and 0-9 in the password like in a web address, for example `%21`):
+Without a browser:
 
 ```sh
-curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H "X-Update-Password: ..." http://luke.local/update
+token=$(curl -s -X POST http://luke.local/connect | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')
+curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H "Authorization: Bearer $token" http://luke.local/update
 ```
 
 ## Use
 
 Open http://luke.local for the description of the API, `/swagger.json` is the same for programs. The
 lengths and limits of your robot are in `/parameters`.
+
+Everybody may read and everybody may stop the robot, but only one client at a time can move it. `POST /connect` gives a token,
+every call that changes something sends it in the header `Authorization: Bearer <token>`. Call `POST /disconnect` when you are
+done: a running movement is halted and the robot is free. That also happens 5 minutes after the last call with the token.
+Web pages can only connect from https://lukerobotarm.com and from addresses of your own computer like http://localhost:8080.
 
 The robot starts moving its axes to find their positions after a new start. Keep the area free and a hand at
 the power switch when you try a changed firmware.

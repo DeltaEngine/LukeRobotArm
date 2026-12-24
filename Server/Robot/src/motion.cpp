@@ -23,6 +23,16 @@ namespace lukeRobot
 		_servo.stopped.store(true);
 	}
 
+	// The client is gone: halts the arm and forgets what waits. Unlike after stop() the next client can move at once.
+	void Luke::cancel()
+	{
+		if (!_motionMutex) return;
+		xSemaphoreTake(_motionMutex, portMAX_DELAY);
+		if (_motions.count) _cancelPending = true;
+		while (_motions.count) finishMotion(MotionState::Cancelled, "The client disconnected or gave no sign of life");
+		xSemaphoreGive(_motionMutex);
+	}
+
 	// Without the gripper: it may report moving for as long as it holds something.
 	bool Luke::moving()
 	{
@@ -693,12 +703,19 @@ namespace lukeRobot
 		ledStrip(255, 0, 0);
 	}
 
+	void Luke::applyCancel()
+	{
+		if (_cancelPending) stopMotion();
+		_cancelPending = false;
+	}
+
 	void Luke::motionTick()
 	{
 		samplePosition();
 		xSemaphoreTake(_motionMutex, portMAX_DELAY);
 		if (_haltMask) haltMotors();
 		applyStop();
+		applyCancel();
 		applyReplacement();
 		char error[128] = {};
 		for (unsigned index = 0; index < 6; ++index)

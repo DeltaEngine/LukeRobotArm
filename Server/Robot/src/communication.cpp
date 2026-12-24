@@ -141,11 +141,6 @@ void readSerialMonitor()
 		DebugPrint("Received Command: %s\n", inputString.c_str());
 		inputString.trim();
 		inputString.toLowerCase();
-		if (UpdatePage::command(inputString))
-		{
-			inputString = "";
-			continue;
-		}
 		processSerialSettings();
 		processSerialMovement();
 		processSerialGrip();

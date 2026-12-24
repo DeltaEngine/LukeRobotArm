@@ -250,6 +250,14 @@ bool WebServer::refuseWhileMoving(AsyncWebServerRequest *request)
 void WebServer::initialize()
 {
 	server.addHandler(new OwnNames({"luke", mac}));
+	connection = new Connection(server,
+		{
+			// Everybody may read, and everybody may stop at any time.
+			[](AsyncWebServerRequest *request) { return request->method() != HTTP_GET && request->url() != "/stop"; },
+			[this]() { return updatePage.running() || luke.moving(); },
+			[this]() { luke.cancel(); },
+		});
+	server.addHandler(connection);
 	updatePage.begin(server,
 		[this](bool begins) -> const char *
 		{
@@ -316,7 +324,7 @@ void WebServer::sendIdentity(AsyncWebServerRequest *request)
 	document["host"] = mac + ".local";
 	document["ip"] = WiFi.localIP().toString();
 	document["ready"] = luke.initialized();
-	document["api"] = "4.1.0";
+	document["api"] = "5.0.0";
 	document["build"] = build;
 	sendJson(request, document);
 }
@@ -341,6 +349,7 @@ void WebServer::sendStatus(AsyncWebServerRequest *request)
 		document["vision_ip"] = IPAddress(visionAddress.load()).toString();
 	else
 		document["vision_ip"] = nullptr;
+	connection->show(request, document.as<JsonObject>());
 	requestVisionSearch();
 	sendJson(request, document);
 }
@@ -435,6 +444,19 @@ void WebServer::setupEndpoints()
 {
 	server.on("/.well-known/luke", HTTP_GET, [this](AsyncWebServerRequest *request) { sendIdentity(request); });
 	server.on("/status", HTTP_GET, [this](AsyncWebServerRequest *request) { sendStatus(request); });
+	// The vision module calls this after it has found luke.local. Not for users.
+	server.on("/register_vision", HTTP_GET,
+		[](AsyncWebServerRequest *request)
+		{
+			// Only the caller's own address counts, and no browser: a foreign page could make one call this.
+			if (!request->hasHeader("User-Agent") || request->getHeader("User-Agent")->value() != "ESP32HTTPClient")
+				return sendMessage(request, 403, "Only the vision module registers itself");
+			const IPAddress address = request->client()->remoteIP();
+			visionAddress.store(uint32_t(address));
+			visionStatus.store(VisionStatus::FOUND);
+			Serial.printf("Vision registered from %s\n", address.toString().c_str());
+			request->send(200, "text/plain", "ok");
+		});
 	server.on("/position", HTTP_GET,
 		[this](AsyncWebServerRequest *request)
 		{
@@ -530,11 +552,8 @@ const char *WebServer::getSwaggerUi()
 
 void WebServer::loop()
 {
-#if DEBUG
-	updatePage.loop(false);
-#else
 	updatePage.loop();
-#endif
+	connection->loop();
 }
 
 void WebServer::sendParameters(AsyncWebServerRequest *request)
