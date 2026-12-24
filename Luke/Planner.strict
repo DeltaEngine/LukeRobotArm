@@ -5,7 +5,9 @@ constant Ready = Planner(Limits.Firmware, SimulatedArm.Home)
 constant Folded = Planner(Limits.Firmware, Joints(0, -90, 185), false)
 constant narrow = Limits(Limits.Firmware, arm = ServoRange.Uncalibrated.Calibrated(1000))
 constant PathSamples = 64
-constant pathTolerance = 2
+constant stretched = 1
+constant clearanceName = "clearance_z "
+constant mostFolded = 179
 constant Outside = "Position or trajectory path outside workspace or calibrated joint limits"
 constant above = Vector3(300, 100, 100)
 After(command) Planner
@@ -44,11 +46,11 @@ Turn(command) Planner
 	Planner(limits, turned, 1 is in command.given then turned.arm >= 0 else isPositive)
 Follow(command) Planner
 	Ready.Follow(Command.Trajectory(Vector3(-300, 100, 100), 150)).joints.column.IsNearlyEqual(129.548, 0.01)
-	Ready.Follow(Command.Trajectory(Vector3(300, 100, 100), 400)) is Error(Outside)
-	Ready.Follow(Command.Trajectory(Vector3(340, 120, 152), 155)) is not Error
-	Ready.Follow(Command.Trajectory(Vector3(381.3, 2.1, 152), 165)) is Error(Outside)
-	if command.clearance < command.target.Z
-		return Error("clearance_z " + command.clearance + " must be at least target z " + command.target.Z)
+	Ready.Follow(Command.Trajectory(Vector3(500, 100, 100), 150)) is Error(Outside)
+	Ready.Follow(Command.Trajectory(Vector3(-200, 100, 20), 300)) is not Error
+	Ready.Follow(Command.Trajectory(Vector3(-300, -1, 60), 70)) is Error(Outside)
+	if Checked(command) is Error
+		return Checked(command)
 	path = Trajectory(Position, command)
 	mutable planned = value
 	for PathSamples
@@ -58,12 +60,47 @@ Follow(command) Planner
 			return next
 		planned = next
 	planned
+Checked(command) Planner
+	Ready.Checked(Command.Trajectory(above, 99)) is Error("clearance_z 99 must be at least target z 100")
+	Ready.Checked(Command.Trajectory(Vector3(300, 200, 10), 200)) is Ready
+	Ready.Checked(Command.Trajectory(Vector3(300, 200, 10), 300)) is Error(
+		"clearance_z 300 is out of reach over the target, at most 220 works there")
+	given = clearanceName + command.clearance
+	if command.clearance < command.target.Z
+		return Error(given + " must be at least target z " + command.target.Z)
+	if Reach(command.target) is Error
+		return Error(Outside)
+	highest = Highest(command)
+	highest is command.clearance then value else Error(
+		given + " is out of reach over the target, at most " + highest + " works there")
+Highest(command) Number
+	Ready.Highest(Command.Trajectory(above, 150.5)) is 150.5
+	Ready.Highest(Command.Trajectory(Vector3(300, 200, 10), 300)) is 220
+	mutable highest = command.clearance
+	for (command.clearance - command.target.Z).Floor + 1
+		if Reach(Vector3(command.target.X, command.target.Y, highest)) is Error
+			highest = highest.Floor is highest then highest - 1 else highest.Floor
+	highest.Maximum(command.target.Z)
 Pass(point Vector3) Planner
-	Ready.Pass(Vector3(386, 0, 152)) is not Error and Ready.Reach(Vector3(386, 0, 152)) is Error
-	Ready.Pass(Vector3(389, 0, 152)) is Error(Outside) and Ready.Pass(above) is Ready.Reach(above)
+	Ready.Pass(Vector3(386, 0, 152)).Position.DistanceTo(Vector3(385.29, 0, 152)) < 0.1
+	Ready.Pass(Vector3(0, 60, 300)).Position.X.Absolute < 0.001 and Ready.Pass(above) is Ready.Reach(above)
+	Ready.Pass(Vector3(0, 10, 300)) is Error(Outside)
 	reached = Reach(point)
-	near = Kinematics(limits.geometry).Nearest(point)
-	reached is Error and near.DistanceTo(point) <= pathTolerance then Reach(near) else reached
+	reached is Error then Reach(Edge(point)) else reached
+Edge(point Vector3) Vector3
+	Ready.Edge(Vector3(0, 500, 152)).Y.IsNearlyEqual(385.328, 0.005) and Ready.Edge(above) is above
+	Ready.Edge(Vector3(0, 10, 300)) is Vector3(0, 10, 300) and Ready.Edge(Vector3(0, 60, 300)).Y > 90
+	wanted = point.Flat.Length
+	column = limits.geometry.Column(point.Z)
+	farthest = Kinematics(limits.geometry).Forward(Joints(0, stretched, column)).Flat.Length
+	nearest = Kinematics(limits.geometry).Forward(Joints(0, Fold, column)).Flat.Length
+	if wanted <= farthest and (wanted >= nearest or wanted * 2 < nearest)
+		return point
+	scale = (wanted > farthest then farthest else nearest) / wanted
+	Vector3(point.X * scale, point.Y * scale, point.Z)
+Fold Number
+	Ready.Fold is 179 and Planner(narrow, SimulatedArm.Home).Fold < 90
+	limits.Highest(1).Minimum(-limits.Lowest(1)).Floor.Minimum(mostFolded)
 Reach(point Vector3) Planner
 	Ready.Reach(above).Position.DistanceTo(above) < 0.001
 	Ready.Reach(above).isPositive and Folded.Reach(above).isPositive is false

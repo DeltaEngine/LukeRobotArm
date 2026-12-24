@@ -32,11 +32,12 @@ Joints: `base`, `arm`, `roll`, `pitch` and `yaw` in degrees (j1 to j5), `column`
 
 ## Out of reach
 
-`Planner` refuses every position out of reach before the arm moves, for both sides of the elbow, and every point of a path. A point on the way may lie up to 2 mm out of reach, then the hand passes the nearest point it reaches: the stretched arm loses reach as soon as it lifts. The end of a path is always reached. The recorded firmware has no such allowance, so the comparison accepts a path it refused when a point of it lies out of reach.
+`Planner` refuses every position out of reach before the arm moves, for both sides of the elbow, and every point of a path. The higher the hand, the shorter the reach, and after switching on the arm is stretched. So on the way of a trajectory the hand is drawn in to the edge of the reach at its height, and around the column in the same way; a way through the column is refused. The target and the clearance height over it must be in reach, otherwise the error names the greatest height that works there. The recorded firmware does not draw the hand in, so the comparison accepts a path it refused when a point of it lies out of reach.
 
 ## Tests
 
     strict test Luke
     strict Luke/Reference.strict
+    strict Luke/FromHome.strict
 
-The second line compares the package with values recorded from the firmware's own code in `Reference/Reference.csv` and prints the largest difference of each kind. `Reference/Build.sh` records them again.
+The second line compares the package with values recorded from the firmware's own code in `Reference/Reference.csv` and prints the largest difference of each kind. `Reference/Build.sh` records them again. The third line runs paths to three places at five heights, always from the pose after switching on.

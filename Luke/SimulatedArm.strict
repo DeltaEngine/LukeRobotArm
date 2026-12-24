@@ -38,7 +38,8 @@ Current Planner
 Submit(motion) SimulatedArm
 	Ready.Submit(Reaching).queue.motions.Length is 1
 	Ready.Submit(Reaching).Submit(Reaching).queue.motions.Length is 2
-	Ready.Submit(Lifting) is Error(Planner.Outside)
+	Ready.Submit(Lifting).queue.motions.First.description is "Lift"
+	Ready.Submit(Motion(List(Command) + Command.Move(Vector3(500, 0, 100)))) is Error(Planner.Outside)
 	Full.Submit(Motion.Sample) is Error("Motion queue is full (16 motions)")
 	Bending.Submit(Reaching).Submit(Motion(Lifting, mode = "replace")).queue.motions.First.description is "Lift"
 	Ready.Submit(Motion(Reaching, mode = "resume")) is Error("Resume requires a failed motion and no new commands")

@@ -1,0 +1,37 @@
+has targets List(Vector3)
+constant side = Vector3(300, 200, 10)
+constant All = FromHome((side, Vector3(-200, 100, 20), Vector3(300, 0, 50)))
+constant Heights = (80, 137, 150, 200, 300)
+constant Start = SimulatedArm.Of(SimulatedArm.ThreeAxis)
+constant longestSeconds = 25
+constant falling = 0.75
+constant tolerance = 1
+constant Wrong = "wrong, "
+Run slow
+	mutable broken = 0
+	for All.targets
+		target = value
+		for Heights
+			found = Judge(target, value)
+			logger.Log("to " + target + " over " + value + ": " + found)
+			broken = broken + (found.StartsWith(Wrong) then 1 else 0)
+	broken > 0 then Error("PathsFromHomeBroken: " + broken) else logger.Log("Every path starts from home")
+Judge(target Vector3, clearance Number) Text slow
+	All.Judge(side, 300) is "clearance_z 300 is out of reach over the target, at most 205 works there"
+	All.Judge(Vector3(500, 0, 10), 80) is Wrong + Planner.Outside
+	sent = Start.Submit(Motion(List(Command) + Command.Trajectory(target, clearance)))
+	if sent is Error
+		return sent.Name is Planner.Outside then Wrong + sent.Name else sent.Name
+	Watch(sent, target, clearance)
+Watch(sent SimulatedArm, target Vector3, clearance Number) Text slow
+	All.Watch(Start, Start.Hand, 80).StartsWith("highest 137")
+	mutable arm = sent
+	mutable highest = sent.Hand.Z
+	mutable isLow = false
+	for (longestSeconds / Axis.Tick).Round
+		arm = arm.Step
+		highest = highest.Maximum(arm.Hand.Z)
+		isLow = isLow or arm.started >= 0 and arm.Part < falling and arm.Hand.Z < Start.Hand.Z - tolerance
+	isHigh = highest > clearance - tolerance
+	isThere = arm.IsResting and arm.failure is "" and arm.Hand.DistanceTo(target) < tolerance
+	(isHigh and isThere and isLow is false then "" else Wrong) + "highest " + highest
