@@ -16,6 +16,41 @@ namespace lukeRobot
 		c.angles[3] != 0.0f || c.angles[4] != 0.0f || c.percent != 0.0f;
 	}
 
+	// Takes no lock and touches no motor, so it works in every state; the motion task halts the motors.
+	void Luke::stop()
+	{
+		_stopPending.store(true);
+		_servo.stopped.store(true);
+	}
+
+	// Without the gripper: it may report moving for as long as it holds something.
+	bool Luke::moving()
+	{
+		if (_busy.load()) return true;
+		if (!initialized()) return false;
+		xSemaphoreTake(_motionMutex, portMAX_DELAY);
+		const bool result = (_motions.count && _motions.items[0].result.state != MotionState::Failed) ||
+			_dcMotor.isDcMoving || (_motorMovingMask & 31) || _haltMask;
+		xSemaphoreGive(_motionMutex);
+		return result;
+	}
+
+	MotionResult Luke::release()
+	{
+		MotionResult result;
+		if (!stopped() || !_motionMutex) return result;
+		xSemaphoreTake(_motionMutex, portMAX_DELAY);
+		_servo.stopped.store(false);
+		if (initialized())
+		{
+			lastError[0] = 0;
+			_replacePending = true;
+			ledStrip(255, 255, 255);
+		}
+		xSemaphoreGive(_motionMutex);
+		return result;
+	}
+
 	MotionResult Luke::execute(const Motion &motion, MotionMode mode)
 	{
 		MotionResult result;
@@ -27,7 +62,12 @@ namespace lukeRobot
 		}
 		Waiter waiter{nullptr, {}};
 		xSemaphoreTake(_motionMutex, portMAX_DELAY);
-		if (mode == MotionMode::Resume)
+		if (stopped() || _stopPending.load())
+		{
+			result.code = 409;
+			strcpy(result.error, "Stopped; POST /release before moving");
+		}
+		else if (mode == MotionMode::Resume)
 			result = resumeMotion(motion);
 		else if (motion.count == 1 && motion.commands[0].type == CommandType::Gamepad &&
 			validateSubmission(motion, MotionMode::Replace, result))
@@ -261,6 +301,48 @@ namespace lukeRobot
 		return true;
 	}
 
+	// The column may rest a fraction of a millimeter beside the ends of its travel.
+	float Luke::reachableHeight(float z)
+	{
+		return std::clamp(z, _kinematics.currentZ(0), _kinematics.currentZ(parameters.movableZDistance));
+	}
+
+	bool Luke::isReachable(float x, float y, float z)
+	{
+		for (bool positive : {true, false})
+		{
+			const auto joints = _kinematics.solveJoints(x, y, z, positive);
+			if (joints.valid && isJointAngleValid(1, joints.thetaOne) && isJointAngleValid(2, joints.thetaTwo)) return true;
+		}
+		return false;
+	}
+
+	// The higher the column, the shorter the reach. On the way the hand is drawn to the edge of the reach at its height,
+	// towards the base outside and around the column inside. A way through the column stays out of reach, so does a target.
+	Command Luke::pathPoint(const Command &command, const Coordinates &start, float progress)
+	{
+		auto point = trajectoryTarget(command, start.x, start.y, start.z, progress);
+		if (progress >= 1 || isReachable(point.x, point.y, point.z)) return point;
+		const float column = _kinematics.solveJoints(point.x, point.y, point.z).displacementZ;
+		const auto radius = [&](float bend)
+		{
+			const auto at = _kinematics.forwardKinematics(0, bend, column);
+			return hypotf(at.x, at.y);
+		};
+		const float wanted = hypotf(point.x, point.y);
+		float edge = radius(1);
+		if (wanted < edge)
+		{
+			float fold = 179;
+			while (fold > 90 && (!isJointAngleValid(2, fold) || !isJointAngleValid(2, -fold))) --fold;
+			edge = radius(fold);
+			if (wanted >= edge || wanted * 2 < edge) return point;
+		}
+		point.x *= edge / wanted;
+		point.y *= edge / wanted;
+		return point;
+	}
+
 	bool Luke::validateCartesian(const Command &command, JointParameters &joints, Coordinates &pose,
 		bool checkPath, bool includePending, char *error, size_t size)
 	{
@@ -270,21 +352,37 @@ namespace lukeRobot
 			return rejectCommand(error, size, "Column PID unavailable: home or calibrate column first");
 		if (command.type == CommandType::Trajectory &&
 			(!std::isfinite(command.clearance_z) || command.clearance_z < command.z))
-			return rejectCommand(error, size, "clearance_z must be at least target z");
-		const auto start = pose;
+		{
+			snprintf(error, size, "clearance_z %g must be at least target z %g", command.clearance_z, command.z);
+			return false;
+		}
+		auto start = pose;
+		start.z = reachableHeight(start.z);
+		if (command.type == CommandType::Trajectory && isReachable(command.x, command.y, command.z) &&
+			!isReachable(command.x, command.y, command.clearance_z))
+		{
+			float highest = floorf(command.clearance_z);
+			while (highest > command.z && !isReachable(command.x, command.y, highest)) --highest;
+			snprintf(error, size, "clearance_z %g is out of reach over the target, at most %g works there",
+				command.clearance_z, std::max(highest, command.z));
+			return false;
+		}
 		// ponytail: 64 path samples bound cost; executor checks workspace at each target.
 		unsigned samples = command.type == CommandType::Trajectory && checkPath ? 64 : 1;
 		bool armPositive = _armPositive;
 		for (unsigned sample = 1; sample <= samples; ++sample)
 		{
 			auto point = command.type == CommandType::Trajectory
-				? trajectoryTarget(command, start.x, start.y, start.z, float(sample) / samples)
+				? pathPoint(command, start, float(sample) / samples)
 				: command;
+			const auto wanted = point;
 			auto next = _kinematics.inverseKinematics(point.x, point.y, point.z, joints.thetaOne,
 				joints.thetaTwo, joints.displacementZ, joints.displacementZ, armPositive);
 			if (!next.valid || !isJointAngleValid(1, next.thetaOne) ||
 				!isJointAngleValid(2, next.thetaTwo))
 				{
+					// A refused point comes back as the previous place, which would always be fine.
+					point = wanted;
 					next = _kinematics.inverseKinematics(point.x, point.y, point.z, joints.thetaOne,
 					joints.thetaTwo, joints.displacementZ, joints.displacementZ, !armPositive);
 					if (!next.valid || !isJointAngleValid(1, next.thetaOne) ||
@@ -386,7 +484,11 @@ namespace lukeRobot
 		const float arm =
 			(_servo.servoInfo[1].centerPosition - positions[1]) / Constants::DEGREE_TO_STS_SCALE;
 		xSemaphoreTake(_positionMutex, portMAX_DELAY);
-		for (unsigned index = 0; index < 6; ++index) _measured[index] = positions[index];
+		for (unsigned index = 0; index < 6; ++index)
+		{
+			_measured[index] = positions[index];
+			if (std::isfinite(positions[index])) _lastMeasured[index] = positions[index];
+		}
 		_measuredColumn = column;
 		_measuredCartesian = _kinematics.forwardKinematics(base, arm, column);
 		xSemaphoreGive(_positionMutex);
@@ -398,13 +500,34 @@ namespace lukeRobot
 		_dcMotor.targetPulses = _dcMotor.encoder.getCount();
 		_dcMotor.setDirectPWM(0);
 		_dcMotor.lockCurrentPosition();
-		for (byte id = 1; id <= 6; ++id)
-			if ((_targetMask & (1 << (id - 1))) && isMotorDetected(id) &&
-				std::isfinite(_measured[id - 1]))
-					_servo.servos.setTargetPosition(id, lroundf(_measured[id - 1]), parameters.targetVelocitySteps);
+		_haltMask |= _targetMask;
+		_haltSent &= ~_targetMask;
+		haltMotors();
 		_activeId = 0;
 		_targetMask = 0;
 		_targetColumn = NAN;
+	}
+
+	// The bus driver reports only that a write was sent. So a motor is done when it is seen standing.
+	void Luke::haltMotors()
+	{
+		for (unsigned index = 0; index < 6; ++index)
+		{
+			const uint8_t bit = 1 << index;
+			if (!(_haltMask & bit)) continue;
+			const bool readable = std::isfinite(_measured[index]);
+			if (readable && (_haltSent & bit) && !(_motorMovingMask & bit) &&
+				fabsf(_measured[index] - _haltTargets[index]) <= 20)
+			{
+				_haltMask &= ~bit;
+				continue;
+			}
+			const float position = readable ? _measured[index] : _lastMeasured[index];
+			if (!std::isfinite(position)) continue;
+			_haltTargets[index] = lroundf(position);
+			_servo.servos.setTargetPosition(index + 1, _haltTargets[index], parameters.targetVelocitySteps);
+			_haltSent |= bit;
+		}
 	}
 
 	void Luke::setAngleTarget(unsigned index, float angle)
@@ -495,6 +618,7 @@ namespace lukeRobot
 				std::max(expectedSeconds, fabsf(_targets[id - 1] - _measured[id - 1]) / speed);
 			if (!_servo.servos.setTargetPosition(id, _targets[id - 1], speed))
 				return rejectCommand(error, size, _servo.servos.getLastError());
+			_haltMask &= ~(1 << (id - 1));
 		}
 		return true;
 	}
@@ -557,10 +681,21 @@ namespace lukeRobot
 		_replacePending = false;
 	}
 
+	void Luke::applyStop()
+	{
+		if (!_stopPending.exchange(false)) return;
+		while (_motions.count) finishMotion(MotionState::Cancelled, "Stopped");
+		_replacePending = false;
+		stopMotion();
+		ledStrip(255, 0, 0);
+	}
+
 	void Luke::motionTick()
 	{
 		samplePosition();
 		xSemaphoreTake(_motionMutex, portMAX_DELAY);
+		if (_haltMask) haltMotors();
+		applyStop();
 		applyReplacement();
 		char error[128] = {};
 		for (unsigned index = 0; index < 6; ++index)
@@ -597,14 +732,16 @@ namespace lukeRobot
 			return;
 		}
 		_trajectoryStart = _measuredCartesian;
+		if (std::isfinite(_trajectoryStart.z)) _trajectoryStart.z = reachableHeight(_trajectoryStart.z);
 		if (!std::isfinite(_trajectoryStart.x) || !std::isfinite(_trajectoryStart.y) ||
-			!std::isfinite(_trajectoryStart.z) || command.clearance_z < _trajectoryStart.z)
+			!std::isfinite(_trajectoryStart.z))
 		{
-			snprintf(error, size, "Trajectory start unknown or clearance_z below current z");
+			snprintf(error, size, "Trajectory start unknown: the position of the arm is not measured");
 			return;
 		}
+		const float height = travelHeight(command, _trajectoryStart.z);
 		float distance = hypotf(command.x - _trajectoryStart.x, command.y - _trajectoryStart.y) +
-			fabsf(command.clearance_z - _trajectoryStart.z) + fabsf(command.clearance_z - command.z);
+			fabsf(height - _trajectoryStart.z) + fabsf(height - command.z);
 		_trajectoryDuration = std::max<uint32_t>(1000, uint32_t(distance / command.speed * 1000));
 	}
 
@@ -612,8 +749,7 @@ namespace lukeRobot
 	{
 		if (command.type != CommandType::Trajectory || error[0]) return true;
 		float progress = std::min(1.f, float(now - _commandStart) / _trajectoryDuration);
-		auto target = trajectoryTarget(
-			command, _trajectoryStart.x, _trajectoryStart.y, _trajectoryStart.z, progress);
+		auto target = pathPoint(command, _trajectoryStart, progress);
 		issueCommand(target, error, size);
 		return progress >= 1;
 	}

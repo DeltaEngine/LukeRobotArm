@@ -1,6 +1,7 @@
 #include "debug.h"
 #include "Luke.h"
 #include <Preferences.h>
+#include <esp_task_wdt.h>
 namespace lukeRobot
 {
 	using namespace Constants;
@@ -57,7 +58,45 @@ namespace lukeRobot
 		return true;
 	}
 
+	bool Luke::homingStopped()
+	{
+		if (!stopped()) return false;
+		stopColumnHoming();
+		_servo.haltAll();
+		strcpy(lastError, "Stopped while homing; switch the robot off and on again");
+		return true;
+	}
+
+	static bool restartedByFault()
+	{
+		const auto reason = esp_reset_reason();
+		return reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT || reason == ESP_RST_TASK_WDT ||
+			reason == ESP_RST_WDT;
+	}
+
+	void Luke::waitForRelease()
+	{
+		if (restartedByFault()) stop();
+		if (!stopped()) return;
+		strcpy(lastError, "Stopped before homing; POST /release starts homing, the arm moves then");
+		ledStrip(255, 0, 0);
+		while (stopped()) delay(50);
+		_stopPending.store(false);
+	}
+
 	bool Luke::begin()
+	{
+		const esp_task_wdt_config_t watchdog = {2000, 1 << 0, true};
+		if (esp_task_wdt_reconfigure(&watchdog) != ESP_OK) esp_task_wdt_init(&watchdog);
+		waitForRelease();
+		_busy.store(true);
+		const bool ready = home();
+		if (!ready && homingStopped()) failInitialization(lastError);
+		_busy.store(false);
+		return ready;
+	}
+
+	bool Luke::home()
 	{
 		_initialized.store(false);
 		lastError[0] = 0;
@@ -115,6 +154,7 @@ namespace lukeRobot
 		for (;;)
 		{
 			motionTick();
+			if (homingStopped()) return false;
 			xSemaphoreTake(_motionMutex, portMAX_DELAY);
 			bool done = _motions.count == 0;
 			bool stopped = !done && _motions.items[0].result.state == MotionState::Failed;
@@ -134,6 +174,7 @@ namespace lukeRobot
 		for (byte index : {ARM_SERVO_INDEX, WRIST_ROLL_INDEX, WRIST_PITCH_INDEX, WRIST_YAW_INDEX})
 			if (_servo.detected[index])
 			{
+				if (homingStopped()) return false;
 				const float angle = (index == WRIST_PITCH_INDEX) ? -90 : 0;
 				const float origin =
 					index == WRIST_PITCH_INDEX ? Constants::SERVO_4_HOME_POSITION : _servo.servoInfo[index].centerPosition;
@@ -164,6 +205,7 @@ namespace lukeRobot
 		unsigned misses = 0;
 		while (millis() - started < 30000)
 		{
+			if (homingStopped()) return false;
 			float position = _servo.readPosition(id);
 			if (!std::isfinite(position))
 			{
@@ -223,6 +265,7 @@ namespace lukeRobot
 
 	bool Luke::seekColumnEnd(bool up)
 	{
+		if (homingStopped()) return false;
 		startColumnHoming(up);
 		const long startCount = _dcMotor.encoder.getCount();
 		long anchor = startCount;
@@ -232,7 +275,7 @@ namespace lukeRobot
 		for (;;)
 		{
 			const uint32_t now = millis();
-			if (columnHomingFault(up, started, faultSince)) return false;
+			if (homingStopped() || columnHomingFault(up, started, faultSince)) return false;
 			const long count = _dcMotor.encoder.getCount();
 			if (abs(count - anchor) >= 8)
 			{
@@ -301,7 +344,10 @@ namespace lukeRobot
 
 	bool Luke::calibrateGripper()
 	{
-		if (!_servo.calibrateGripper())
+		_busy.store(true);
+		const bool calibrated = _servo.calibrateGripper();
+		_busy.store(false);
+		if (!calibrated)
 		{
 			snprintf(lastError, sizeof(lastError), "%s", _servo.getLastError());
 			return false;
@@ -343,6 +389,21 @@ namespace lukeRobot
 		const float origin = id == 4 ? Constants::SERVO_4_HOME_POSITION : servo.centerPosition;
 		const float position = origin - angle * DEGREE_TO_STS_SCALE;
 		return position >= servo.minPosition && position <= servo.maxPosition;
+	}
+
+	// Rounded inwards, so that isJointAngleValid accepts the values themselves.
+	void Luke::writeJointLimits(JsonObject object) const
+	{
+		for (unsigned index = 0; index < 5; ++index)
+		{
+			const auto &servo = _servo.servoInfo[index];
+			if (!_servo.calibServos || !_servo.detected[index] || servo.minPosition >= servo.maxPosition) continue;
+			const float origin =
+				index == WRIST_PITCH_INDEX ? Constants::SERVO_4_HOME_POSITION : servo.centerPosition;
+			auto limit = object[String("j") + String(index + 1)].to<JsonObject>();
+			limit["min"] = ceilf((origin - servo.maxPosition) / DEGREE_TO_STS_SCALE * 100) / 100;
+			limit["max"] = floorf((origin - servo.minPosition) / DEGREE_TO_STS_SCALE * 100) / 100;
+		}
 	}
 
 	void Luke::setupLEDS()
@@ -424,8 +485,10 @@ namespace lukeRobot
 	void Luke::lukeTaskWrapper(void *parameters)
 	{
 		auto *robot = static_cast<Luke *>(parameters);
+		esp_task_wdt_add(nullptr);
 		for (;;)
 		{
+			esp_task_wdt_reset();
 			robot->motionTick();
 			robot->gamepadUpdate();
 			vTaskDelay(pdMS_TO_TICKS(25));

@@ -26,6 +26,7 @@ void setup()
 	setupWebServer();
 	DebugPrint("setup: web server\n");
 	setupOTA();
+	ArduinoOTA.onStart([]() { luke.stop(); });
 	DebugPrint("setup: ota\n");
 	requestVisionSearch();
 	DebugPrint("setup: vision search started\n");
@@ -46,6 +47,6 @@ void loop()
 #endif
 	webServer.loop();
 	luke.updateLEDs();
-	ArduinoOTA.handle();
+	if (!luke.moving()) ArduinoOTA.handle();
 	delay(1);
 }

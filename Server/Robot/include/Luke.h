@@ -52,6 +52,15 @@ namespace lukeRobot
 			return _initialized.load();
 		}
 
+		void writeJointLimits(JsonObject object) const;
+		bool stopped() const
+		{
+			return _servo.stopped.load();
+		}
+
+		void stop();
+		bool moving();
+		MotionResult release();
 		MotionResult execute(const Motion &motion, MotionMode mode = MotionMode::Wait);
 
 		MotionResult move(float targetX, float targetY, float targetZ, float speed = 65,
@@ -140,6 +149,9 @@ namespace lukeRobot
 			bool checkPath, bool includePending, char *error, size_t size);
 		bool validateJoints(const Command &command, JointParameters &joints, Coordinates &pose,
 			bool includePending, char *error, size_t size);
+		float reachableHeight(float z);
+		bool isReachable(float x, float y, float z);
+		Command pathPoint(const Command &command, const Coordinates &start, float progress);
 		bool validateCartesian(const Command &command, JointParameters &joints, Coordinates &pose,
 			bool checkPath, bool includePending, char *error, size_t size);
 		float sampleServo(byte id, int &temperature);
@@ -151,6 +163,7 @@ namespace lukeRobot
 		bool sendServoTargets(float percentage, float &expectedSeconds, char *error, size_t size);
 		void notifyMotionWaiter(MotionQueue::Item &item);
 		void applyReplacement();
+		void applyStop();
 		void processMotion(char *error, size_t size);
 		void startMotionCommand(const Command &command, uint32_t now, char *error, size_t size);
 		bool advanceTrajectory(const Command &command, uint32_t now, char *error, size_t size);
@@ -167,7 +180,7 @@ namespace lukeRobot
 		uint32_t _lastMotionIssuedAt = 0;
 		bool _armPositive = true;
 		bool _hasMotion = false;
-		std::atomic<bool> _initialized{false};
+		std::atomic<bool> _initialized{false}, _busy{false};
 		std::atomic<uint32_t> _ledSetting{0};
 		float _measured[6] = {NAN, NAN, NAN, NAN, NAN, NAN};
 		char _motorErrors[6][128] = {};
@@ -178,10 +191,14 @@ namespace lukeRobot
 		Coordinates _measuredCartesian{NAN, NAN, NAN};
 		float _measuredColumn = NAN;
 		bool _replacePending = false;
+		std::atomic<bool> _stopPending{false};
 		uint32_t _activeId = 0, _commandStart = 0, _settledSince = 0, _progressTime = 0;
 		unsigned _activeCommand = 0;
 		uint8_t _targetMask = 0;
 		int _targets[6] = {};
+		uint8_t _haltMask = 0, _haltSent = 0;
+		int _haltTargets[6] = {};
+		float _lastMeasured[6] = {NAN, NAN, NAN, NAN, NAN, NAN};
 		float _targetColumn = NAN, _lastDistance = INFINITY;
 		bool _gripClosing = false;
 		uint32_t _contactSince = 0;
@@ -190,6 +207,7 @@ namespace lukeRobot
 		void motionTick();
 		void samplePosition();
 		void stopMotion();
+		void haltMotors();
 		bool validateMotion(const Motion &motion, char *error, size_t size, bool includePending);
 		bool issueCommand(const Command &command, char *error, size_t size);
 		void finishMotion(MotionState state, const char *error = "");
@@ -204,6 +222,9 @@ namespace lukeRobot
 		static void lukeTaskWrapper(void *parameters);
 		void gamepadUpdate();
 		bool failInitialization(const char *error);
+		bool home();
+		bool homingStopped();
+		void waitForRelease();
 		void loadCalibration();
 		bool initializeMotors();
 		bool queueHomedPose();

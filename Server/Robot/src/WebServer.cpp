@@ -236,8 +236,25 @@ static bool parseMotion(AsyncWebServerRequest *request, JsonObject root, lukeRob
 	return true;
 }
 
+bool WebServer::refuseWhileMoving(AsyncWebServerRequest *request)
+{
+	if (!luke.moving()) return false;
+	sendMessage(request, 409, "Robot must stand still; wait or POST /stop");
+	return true;
+}
+
 void WebServer::initialize()
 {
+	server.addMiddleware(
+		[this](AsyncWebServerRequest *request, ArMiddlewareNext next)
+		{
+			if (request->url() == "/ota/start")
+			{
+				if (refuseWhileMoving(request)) return;
+				luke.stop();
+			}
+			next();
+		});
 	ElegantOTA.begin(&server);
 	setupEndpoints();
 	server.begin();
@@ -297,6 +314,7 @@ void WebServer::sendStatus(AsyncWebServerRequest *request)
 	document["ip"] = WiFi.localIP().toString();
 	document["servo_motors"] = luke.getDetectedMotorCount();
 	document["dc_motor"] = luke.dcMotorInitialized();
+	document["stopped"] = luke.stopped();
 	luke.colorSnapshot(document["color"].to<JsonObject>());
 	if (visionState == VisionStatus::FOUND)
 		document["vision_ip"] = IPAddress(visionAddress.load()).toString();
@@ -402,9 +420,22 @@ void WebServer::setupEndpoints()
 			luke.motionSnapshot(document);
 			sendJson(request, document);
 		});
+	server.on("/stop", HTTP_POST,
+		[this](AsyncWebServerRequest *request)
+		{
+			luke.stop();
+			sendMessage(request, 200, "Stopped; POST /release allows moving again");
+		});
+	server.on("/release", HTTP_POST,
+		[this](AsyncWebServerRequest *request)
+		{
+			luke.release();
+			sendMessage(request, 200, "Released");
+		});
 	server.on("/identify_gripper", HTTP_POST,
 		[this](AsyncWebServerRequest *request)
 		{
+			if (refuseWhileMoving(request)) return;
 			const bool detected = luke.identifyGripper();
 			JsonDocument document;
 			document["detected"] = detected;
@@ -415,6 +446,12 @@ void WebServer::setupEndpoints()
 	server.on("/calibrate_gripper", HTTP_POST,
 		[this](AsyncWebServerRequest *request)
 		{
+			if (refuseWhileMoving(request)) return;
+			if (luke.stopped())
+			{
+				sendMessage(request, 409, "Stopped; POST /release before moving");
+				return;
+			}
 			if (luke.gripperType == lukeRobot::GripperType::NO_GRIPPER)
 			{
 				sendMessage(request, 409, "No gripper detected");

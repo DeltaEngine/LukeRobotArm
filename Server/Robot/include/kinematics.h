@@ -20,8 +20,8 @@ namespace lukeRobot
 	{
 	private:
 		const Parameters *_params;
-		JointParameters solveJoints(float targetX, float targetY, float targetZ, bool _armPositive = true);
 	public:
+		JointParameters solveJoints(float targetX, float targetY, float targetZ, bool _armPositive = true);
 		Kinematics(const Parameters *params) : _params(params) {}
 		Coordinates forwardKinematics(
 			float armOneDegree, float armTwoDegree, float leadScrewDisplacement);

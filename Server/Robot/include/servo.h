@@ -4,6 +4,7 @@
 #include "Preferences.h"
 #include "parameterConfig.h"
 #include <esp_system.h>
+#include <atomic>
 namespace lukeRobot
 {
 	using namespace Constants;
@@ -16,6 +17,7 @@ namespace lukeRobot
 		char _error[128] = {};
 		bool waitForServotoStop(byte id);
 		bool stopFailedServo(byte id);
+		bool mayMove();
 		bool prepareWristBaseHoming();
 		bool configureCalibration(unsigned index);
 		bool applyCalibrationOffset(unsigned index);
@@ -28,6 +30,7 @@ namespace lukeRobot
 	public:
 		Servo(Parameters *params);
 		bool calibServos;
+		std::atomic<bool> stopped{false};
 		uint8_t numberOfServos = 0;
 		bool detected[Constants::MAX_NUMBER_OF_SERVOS] = {};
 		STSServoDriver servos;
@@ -57,5 +60,6 @@ namespace lukeRobot
 		bool homeBaseServo();
 		bool prepareGripHoming(bool columnCalibrate = true);
 		bool updateAcceleration();
+		void haltAll();
 	};
 } // namespace lukeRobot

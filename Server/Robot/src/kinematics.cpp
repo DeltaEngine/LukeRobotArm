@@ -61,7 +61,12 @@ namespace lukeRobot
 			(_params->leadScrewDistance + joints.displacementZ) * sin(20 * PI / 180);
 		float cosine = (sq(targetX) + sq(targetY) - sq(length) - sq(_params->armTwoLength)) /
 			(2.0f * length * _params->armTwoLength);
-		const bool outOfRange = cosine < -1.f || cosine > 1.f;
+		// A stretched arm stands exactly at the edge of its reach, a rounding error must not put it outside.
+		constexpr float Rounding = 1e-5f, RoundingMm = 1e-3f;
+		if (fabsf(joints.displacementZ) < RoundingMm) joints.displacementZ = 0;
+		if (fabsf(joints.displacementZ - _params->movableZDistance) < RoundingMm)
+			joints.displacementZ = _params->movableZDistance;
+		const bool outOfRange = cosine < -1.f - Rounding || cosine > 1.f + Rounding;
 		cosine = constrain(cosine, -1.f, 1.f);
 		const float sine = sqrt(1.f - cosine * cosine);
 		const float positive = degrees(atan2(sine, cosine));

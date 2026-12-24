@@ -239,6 +239,7 @@ namespace lukeRobot
 		configureCalibration(index);
 		servos.setTargetVelocity(servo.servoId, 0); delay(SERVO_REGISTER_DELAY_MS);
 		servos.setMode(servo.servoId, STSMode::VELOCITY); delay(SERVO_REGISTER_DELAY_MS);
+		if (!mayMove()) return false;
 		servos.setTargetVelocity(servo.servoId, CALIBRATION_SPEED_STEPS);
 		delay(200);
 		if (!waitForServotoStop(servo.servoId)) return false;
@@ -246,6 +247,7 @@ namespace lukeRobot
 			delay(SERVO_REGISTER_DELAY_MS);
 			servo.maxPosition = servos.getCurrentPosition(servo.servoId);
 		}while(servo.maxPosition == 0 || ++tries < 3);
+		if (!mayMove()) return false;
 		servos.setTargetVelocity(servo.servoId, -CALIBRATION_SPEED_STEPS);
 		delay(SERVO_REGISTER_DELAY_MS);
 		delay(200);
@@ -322,15 +324,16 @@ namespace lukeRobot
 		_error[0] = 0;
 		const auto reason = esp_reset_reason();
 		const auto baseId = servoInfo[BASE_SERVO_INDEX].servoId;
-		if (reason != ESP_RST_POWERON) return true;
+		if (reason == ESP_RST_SW) return true;
 		if (!prepareWristBaseHoming()) return stopFailedServo(baseId);
 		s = s && servos.setTorqueLimit(baseId, _params->limitTorqueThreshold);
 		s = s && servos.setTargetVelocity(baseId, 0);
 		s = s && servos.setMode(baseId, STSMode::VELOCITY); delay(SERVO_REGISTER_DELAY_MS);
-		s = s && servos.setTargetVelocity(baseId, -CALIBRATION_SPEED_STEPS);
+		s = s && mayMove() && servos.setTargetVelocity(baseId, -CALIBRATION_SPEED_STEPS);
 		if(!s) return stopFailedServo(baseId);
 		delay(50);
 		if (!waitForServotoStop(baseId)) return false;
+		if (!mayMove()) return false;
 		servos.setTargetVelocity(baseId, _params->servoOneVelocity);
 		delay(100);
 		s = s && servos.setTargetVelocity(baseId, 0);
@@ -349,6 +352,37 @@ namespace lukeRobot
 		return true;
 	}
 
+	// Works while turning (speed 0) and while going to a position (the position is here).
+	void Servo::haltAll()
+	{
+		for (int attempt = 0; attempt < 3; ++attempt)
+		{
+			for (unsigned index = 0; index < MAX_NUMBER_OF_SERVOS; ++index)
+			{
+				const byte id = index + 1;
+				if (!detected[index]) continue;
+				const float position = index == BASE_SERVO_INDEX ? NAN : readPosition(id);
+				if (std::isfinite(position))
+				{
+					servos.setTargetPosition(id, lroundf(position), 0);
+					continue;
+				}
+				// The base shows the same reading twice in its range, so its position cannot be held here.
+				servos.setTargetVelocity(id, 0);
+				servos.setTorqueEnabled(id, false);
+			}
+			delay(20);
+		}
+	}
+
+	bool Servo::mayMove()
+	{
+		if (!stopped.load()) return true;
+		haltAll();
+		snprintf(_error, sizeof(_error), "Stopped");
+		return false;
+	}
+
 	bool Servo::moveJoint(byte id, int position, int speed)
 	{
 		_error[0] = 0;
@@ -357,6 +391,7 @@ namespace lukeRobot
 			snprintf(_error, sizeof(_error), "Luke servo ID %u outside 1..6", unsigned(id));
 			return false;
 		}
+		if (!mayMove()) return false;
 		if (speed == -1)
 			speed = (id == 1) ? _params->servoOneVelocity :  _params->targetVelocitySteps;
 		delay(10);
@@ -379,6 +414,7 @@ namespace lukeRobot
 				snprintf(_error, sizeof(_error), "Luke servo ID %u outside 1..6", unsigned(id[index]));
 				return false;
 			}
+		if (!mayMove()) return false;
 		if (!servos.setTargetPositions(numberofServos, id, position, speed)) return false;
 		for (int index = 0; index < numberofServos; index++)
 		{
@@ -394,6 +430,7 @@ namespace lukeRobot
 		delay(50);
 		while (millis() - start < 30000)
 		{
+			if (!mayMove()) return false;
 			const bool moving = servos.isMoving(id);
 			if (moving)
 				still = 0;

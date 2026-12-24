@@ -1,4 +1,5 @@
 #include "dcMotor.h"
+#include <esp_task_wdt.h>
 namespace lukeRobot
 {
 	using namespace Constants;
@@ -121,8 +122,10 @@ namespace lukeRobot
 	{
 		long previousError = 0, integral = 0, lastPulses = 0;
 		int stallSamples = 0, idleSamples = 0;
+		esp_task_wdt_add(nullptr);
 		for (;;)
 		{
+			esp_task_wdt_reset();
 			long pulses = encoder.getCount();
 			long pulseDelta = abs(pulses - lastPulses);
 			lastPulses = pulses;

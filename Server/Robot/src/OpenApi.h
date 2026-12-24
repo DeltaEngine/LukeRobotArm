@@ -23,7 +23,8 @@ static const char openApiJSON[] = R"OPENAPI({
                     "dc_motor",
                     "vision_ip",
                     "errors",
-                    "color"
+                    "color",
+                    "stopped"
                   ],
                   "properties": {
                     "errors": {
@@ -40,6 +41,10 @@ static const char openApiJSON[] = R"OPENAPI({
                         "Initializing"
                       ],
                       "description": "Any error means Failed. Initializing includes homing, calibration, and active Vision discovery."
+                    },
+                    "stopped": {
+                      "type": "boolean",
+                      "description": "True after /stop until /release. Nothing moves in this state."
                     },
                     "dc_motor": {
                       "type": "boolean",
@@ -103,6 +108,7 @@ static const char openApiJSON[] = R"OPENAPI({
                   }
                 },
                 "example": {
+                  "stopped": false,
                   "errors": [],
                   "status": "Ready",
                   "dc_motor": 1,
@@ -438,7 +444,7 @@ static const char openApiJSON[] = R"OPENAPI({
             "description": "Queue full or previous motion failed; error contains details"
           }
         },
-        "description": "Submit one motion containing ordered commands. Use one command for a simple action, or combine several for a complete task.\n\n| Command | What it does | Quick example |\n|---|---|---|\n| trajectory | Lift, travel to XYZ, then lower to target height. | `{\"type\":\"trajectory\",\"x\":300,\"y\":200,\"z\":10,\"clearance_z\":80}` |\n| grip | Open or close gripper by percentage. 0 = closed, 100 = open. | `{\"type\":\"grip\",\"percent\":40,\"torque\":45}` |\n| cartesian | Move end effector to XYZ in millimeters; command type is `move`. | `{\"type\":\"move\",\"x\":300,\"y\":200,\"z\":100}` |\n| joints | Set selected joint angles in degrees and optional column travel p in millimeters. | `{\"type\":\"joints\",\"j1\":30,\"j2\":45,\"p\":100}` |\n\n`queue` appends the motion; `replace` interrupts current work and starts a new motion. On failure the robot stops, blinks red, keeps the failed motion and pauses pending motions. Errors appear in `/status`. After correcting the problem, send `{\"mode\":\"resume\"}` to retry the failed command and continue remaining work. HTTP calls return immediately; use `/position` to follow execution. Coordinates must fit your robot's calibrated workspace.",
+        "description": "Submit one motion containing ordered commands. Use one command for a simple action, or combine several for a complete task.\n\n| Command | What it does | Quick example |\n|---|---|---|\n| trajectory | Lift to clearance_z, travel to XYZ, then lower to target height. A hand that is already higher travels at its height. The higher the hand, the shorter the reach: on the way a stretched arm is drawn in as far as the height needs. | `{\"type\":\"trajectory\",\"x\":300,\"y\":200,\"z\":10,\"clearance_z\":80}` |\n| grip | Open or close gripper by percentage. 0 = closed, 100 = open. | `{\"type\":\"grip\",\"percent\":40,\"torque\":45}` |\n| cartesian | Move end effector to XYZ in millimeters; command type is `move`. | `{\"type\":\"move\",\"x\":300,\"y\":200,\"z\":100}` |\n| joints | Set selected joint angles in degrees and optional column travel p in millimeters. | `{\"type\":\"joints\",\"j1\":30,\"j2\":45,\"p\":100}` |\n\n`queue` appends the motion; `replace` interrupts current work and starts a new motion. On failure the robot stops, blinks red, keeps the failed motion and pauses pending motions. Errors appear in `/status`. After correcting the problem, send `{\"mode\":\"resume\"}` to retry the failed command and continue remaining work. HTTP calls return immediately; use `/position` to follow execution. Coordinates must fit your robot's calibrated workspace.",
         "tags": [
           "methods"
         ]
@@ -518,6 +524,34 @@ static const char openApiJSON[] = R"OPENAPI({
         "tags": [
           "methods"
         ]
+      }
+    },
+    "/stop": {
+      "post": {
+        "tags": [
+          "methods"
+        ],
+        "summary": "Stop all motors",
+        "description": "Cancels all motions and halts the motors, also while a motor reports an error or the robot is homing. The gripper keeps holding. The robot stays stopped and answers every /move with 409 until /release.",
+        "responses": {
+          "200": {
+            "description": "Always, the motors are halted within the next 50 ms."
+          }
+        }
+      }
+    },
+    "/release": {
+      "post": {
+        "tags": [
+          "methods"
+        ],
+        "summary": "Allow moving again after a stop",
+        "description": "Nothing moves by itself, the cancelled motions are gone. Look at the robot before you call this.",
+        "responses": {
+          "200": {
+            "description": "Released, or it was not stopped."
+          }
+        }
       }
     },
     "/parameters": {
@@ -788,7 +822,7 @@ static const char openApiJSON[] = R"OPENAPI({
 						}
 					},
 					"409": {
-						"description": "No gripper detected.",
+						"description": "No gripper detected, stopped, or the robot moves.",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1137,6 +1171,22 @@ static const char openApiJSON[] = R"OPENAPI({
             ],
             "readOnly": true,
             "description": "Detected gripper wrist axes: 0, 1, 3; 7 means no gripper."
+          },
+          "jointLimits": {
+            "type": "object",
+            "readOnly": true,
+            "description": "Calibrated range of j1..j5 in degrees, only for motors that are found and calibrated. The column goes from 0 to movableZDistance.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                }
+              }
+            }
           }
         }
       }

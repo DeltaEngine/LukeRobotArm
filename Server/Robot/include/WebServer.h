@@ -18,6 +18,7 @@ private:
 	AsyncWebServer &server;
 	lukeRobot::Luke &luke;
 	void setupEndpoints();
+	bool refuseWhileMoving(AsyncWebServerRequest *request);
 	void sendParameters(AsyncWebServerRequest *request);
 	void handleParameters(AsyncWebServerRequest *request, JsonVariant &json);
 	void setupDocumentationEndpoints();

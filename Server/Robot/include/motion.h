@@ -146,17 +146,23 @@ namespace lukeRobot
 		progress = progress < 0 ? 0 : progress > 1 ? 1 : progress;
 		return progress * progress * progress * (10 + progress * (-15 + 6 * progress));
 	}
+	// A hand that is already higher than the clearance stays at its height, higher is always clear.
+	inline float travelHeight(const Command &command, float startZ)
+	{
+		return startZ > command.clearance_z ? startZ : command.clearance_z;
+	}
 	inline Command trajectoryTarget(
 		const Command &command, float startX, float startY, float startZ, float progress)
 	{
+		const float height = travelHeight(command, startZ);
 		auto target = Command::move(startX + (command.x - startX) * motionProgress(progress),
-			startY + (command.y - startY) * motionProgress(progress), command.clearance_z,
+			startY + (command.y - startY) * motionProgress(progress), height,
 			command.speed);
 		if (progress < 0.25f)
-			target.z = startZ + (command.clearance_z - startZ) * motionProgress(progress * 4);
+			target.z = startZ + (height - startZ) * motionProgress(progress * 4);
 		else if (progress > 0.75f)
-			target.z = command.clearance_z +
-				(command.z - command.clearance_z) * motionProgress((progress - .75f) * 4);
+			target.z = height +
+				(command.z - height) * motionProgress((progress - .75f) * 4);
 		return target;
 	}
 	struct Motion

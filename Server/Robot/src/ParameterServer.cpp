@@ -15,6 +15,7 @@ namespace lukeRobot
 		if (!initialized() || !_motionMutex) return false;
 		xSemaphoreTake(_motionMutex, portMAX_DELAY);
 		parameters.writeJson(object);
+		writeJointLimits(object["jointLimits"].to<JsonObject>());
 		xSemaphoreGive(_motionMutex);
 		return true;
 	}
