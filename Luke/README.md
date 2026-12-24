@@ -32,7 +32,7 @@ Joints: `base`, `arm`, `roll`, `pitch` and `yaw` in degrees (j1 to j5), `column`
 
 ## Out of reach
 
-`Planner` refuses every position out of reach before the arm moves, for both sides of the elbow, and every point of a path.
+`Planner` refuses every position out of reach before the arm moves, for both sides of the elbow, and every point of a path. A point on the way may lie up to 2 mm out of reach, then the hand passes the nearest point it reaches: the stretched arm loses reach as soon as it lifts. The end of a path is always reached. The recorded firmware has no such allowance, so the comparison accepts a path it refused when a point of it lies out of reach.
 
 ## Tests
 

@@ -4,7 +4,8 @@ has isPositive = true
 constant Ready = Planner(Limits.Firmware, SimulatedArm.Home)
 constant Folded = Planner(Limits.Firmware, Joints(0, -90, 185), false)
 constant narrow = Limits(Limits.Firmware, arm = ServoRange.Uncalibrated.Calibrated(1000))
-constant pathSamples = 64
+constant PathSamples = 64
+constant pathTolerance = 2
 constant Outside = "Position or trajectory path outside workspace or calibrated joint limits"
 constant above = Vector3(300, 100, 100)
 After(command) Planner
@@ -44,16 +45,25 @@ Turn(command) Planner
 Follow(command) Planner
 	Ready.Follow(Command.Trajectory(Vector3(-300, 100, 100), 150)).joints.column.IsNearlyEqual(129.548, 0.01)
 	Ready.Follow(Command.Trajectory(Vector3(300, 100, 100), 400)) is Error(Outside)
+	Ready.Follow(Command.Trajectory(Vector3(340, 120, 152), 155)) is not Error
+	Ready.Follow(Command.Trajectory(Vector3(381.3, 2.1, 152), 165)) is Error(Outside)
 	if command.clearance < command.target.Z
 		return Error("clearance_z " + command.clearance + " must be at least target z " + command.target.Z)
 	path = Trajectory(Position, command)
 	mutable planned = value
-	for pathSamples
-		next = planned.Reach(path.Point((index + 1) / pathSamples))
+	for PathSamples
+		point = path.Point((index + 1) / PathSamples)
+		next = index + 1 < PathSamples then planned.Pass(point) else planned.Reach(point)
 		if next is Error
 			return next
 		planned = next
 	planned
+Pass(point Vector3) Planner
+	Ready.Pass(Vector3(386, 0, 152)) is not Error and Ready.Reach(Vector3(386, 0, 152)) is Error
+	Ready.Pass(Vector3(389, 0, 152)) is Error(Outside) and Ready.Pass(above) is Ready.Reach(above)
+	reached = Reach(point)
+	near = Kinematics(limits.geometry).Nearest(point)
+	reached is Error and near.DistanceTo(point) <= pathTolerance then Reach(near) else reached
 Reach(point Vector3) Planner
 	Ready.Reach(above).Position.DistanceTo(above) < 0.001
 	Ready.Reach(above).isPositive and Folded.Reach(above).isPositive is false

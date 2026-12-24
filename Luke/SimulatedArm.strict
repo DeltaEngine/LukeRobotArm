@@ -101,8 +101,10 @@ Part Number
 Led SimulatedArm
 	Ready.Submit(Reaching).Begun.Led.drive.targets.arm > 0
 	command = queue.Active
-	point = command.type is Command.TrajectoryText then Command.Move(Trajectory(origin, command).Point(Part)) else command
-	planned = Planner(limits, drive.targets, isPositive).After(Command(point, speed = command.speed))
+	planner = Planner(limits, drive.targets, isPositive)
+	isPath = command.type is Command.TrajectoryText
+	point = Trajectory(origin, command).Point(Part)
+	planned = isPath then (Part < 1 then planner.Pass(point) else planner.Reach(point)) else planner.After(command)
 	if planned is Error
 		return planned
 	SimulatedArm(value, drive = drive.Toward(planned.joints, command.speed), isPositive = planned.isPositive)
