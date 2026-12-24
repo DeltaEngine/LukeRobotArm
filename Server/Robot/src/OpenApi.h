@@ -554,6 +554,9 @@ static const char openApiJSON[] = R"OPENAPI({
         "responses": {
           "200": {
             "description": "Released, or it was not stopped."
+          },
+          "409": {
+            "description": "An update is running."
           }
         }
       }

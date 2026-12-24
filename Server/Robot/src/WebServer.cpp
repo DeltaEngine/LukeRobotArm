@@ -236,30 +236,26 @@ static bool parseMotion(AsyncWebServerRequest *request, JsonObject root, lukeRob
 	return true;
 }
 
+static const char MustStandStill[] = "Robot must stand still; wait or POST /stop";
+
 bool WebServer::refuseWhileMoving(AsyncWebServerRequest *request)
 {
 	if (!luke.moving()) return false;
-	sendMessage(request, 409, "Robot must stand still; wait or POST /stop");
+	sendMessage(request, 409, MustStandStill);
 	return true;
 }
 
 void WebServer::initialize()
 {
-	server.addMiddleware(
-		[this](AsyncWebServerRequest *request, ArMiddlewareNext next)
+	updatePage.begin(server,
+		[this](bool begins) -> const char *
 		{
-			if (request->url() == "/ota/start")
-			{
-				if (refuseWhileMoving(request)) return;
-				if (!luke.prepareRestart())
-				{
-					sendMessage(request, 409, "Base angle cannot be stored; move j1 between -80 and 80 first");
-					return;
-				}
-			}
-			next();
-		});
-	ElegantOTA.begin(&server);
+			if (luke.moving()) return MustStandStill;
+			if (begins && !luke.prepareRestart())
+				return "Base angle cannot be stored; move j1 between -80 and 80 first";
+			return nullptr;
+		},
+		[this]() { luke.updateEnded(); });
 	setupEndpoints();
 	server.begin();
 	Serial.println("HTTP server started");
@@ -434,8 +430,8 @@ void WebServer::setupEndpoints()
 	server.on("/release", HTTP_POST,
 		[this](AsyncWebServerRequest *request)
 		{
-			luke.release();
-			sendMessage(request, 200, "Released");
+			const auto result = luke.release();
+			sendMessage(request, result.code, result.error[0] ? result.error : "Released");
 		});
 	server.on("/identify_gripper", HTTP_POST,
 		[this](AsyncWebServerRequest *request)
@@ -513,7 +509,11 @@ const char *WebServer::getSwaggerUi()
 
 void WebServer::loop()
 {
-	ElegantOTA.loop();
+#if DEBUG
+	updatePage.loop(false);
+#else
+	updatePage.loop();
+#endif
 }
 
 void WebServer::sendParameters(AsyncWebServerRequest *request)

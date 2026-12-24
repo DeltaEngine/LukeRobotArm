@@ -27,6 +27,8 @@ void setup()
 	DebugPrint("setup: web server\n");
 	setupOTA();
 	ArduinoOTA.onStart([]() { luke.prepareRestart(); luke.stop(); });
+	// This error means that the page /update is already busy with another one.
+	ArduinoOTA.onError([](ota_error_t error) { if (error != OTA_BEGIN_ERROR) luke.updateEnded(); });
 	DebugPrint("setup: ota\n");
 	requestVisionSearch();
 	DebugPrint("setup: vision search started\n");

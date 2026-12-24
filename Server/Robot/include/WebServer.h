@@ -2,7 +2,7 @@
 #include <ESPAsyncWebServer.h>
 #include <ArduinoJson.h>
 #include <AsyncJson.h>
-#include <ElegantOTA.h>
+#include "UpdatePage.h"
 #include "Luke.h"
 enum class VisionStatus : uint8_t;
 
@@ -17,6 +17,7 @@ public:
 private:
 	AsyncWebServer &server;
 	lukeRobot::Luke &luke;
+	UpdatePage updatePage;
 	void setupEndpoints();
 	bool refuseWhileMoving(AsyncWebServerRequest *request);
 	void sendParameters(AsyncWebServerRequest *request);

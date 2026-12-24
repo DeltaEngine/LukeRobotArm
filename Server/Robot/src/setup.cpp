@@ -7,7 +7,6 @@
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <ESPAsyncWiFiManager.h>
-#include <ElegantOTA.h>
 #include <DNSServer.h>
 #include <Arduino.h>
 #include "WebServer.h"

@@ -61,6 +61,7 @@ namespace lukeRobot
 		void stop();
 		bool moving();
 		bool prepareRestart();
+		void updateEnded();
 		MotionResult release();
 		bool needsRelease() const
 		{
@@ -186,7 +187,7 @@ namespace lukeRobot
 		uint32_t _lastMotionIssuedAt = 0;
 		bool _armPositive = true;
 		bool _hasMotion = false;
-		std::atomic<bool> _initialized{false}, _busy{false};
+		std::atomic<bool> _initialized{false}, _busy{false}, _updating{false};
 		std::atomic<uint32_t> _ledSetting{0};
 		float _measured[6] = {NAN, NAN, NAN, NAN, NAN, NAN};
 		char _motorErrors[6][128] = {};

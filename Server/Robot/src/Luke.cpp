@@ -112,9 +112,19 @@ namespace lukeRobot
 		xSemaphoreTake(_motionMutex, portMAX_DELAY);
 		const bool ready = _servo.storeBase() || !_servo.baseKnown ||
 			fabsf(_servo.baseNow - _servo.servoInfo[BASE_SERVO_INDEX].centerPosition) <= 1000;
-		if (ready) stop();
+		if (ready)
+		{
+			stop();
+			_updating.store(true);
+		}
 		xSemaphoreGive(_motionMutex);
 		return ready;
+	}
+
+	// Without a new firmware. The arm stays stopped until somebody calls /release.
+	void Luke::updateEnded()
+	{
+		_updating.store(false);
 	}
 
 	bool Luke::begin()

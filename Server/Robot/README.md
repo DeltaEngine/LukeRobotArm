@@ -38,6 +38,17 @@ All values are empty and may stay empty. To set some, create `include/MySettings
 - With `OTA_PASSWORD` you can upload over Wi-Fi: remove the `;` of the three `upload_` lines in
   `platformio.ini` and enter the address of the robot and the password. Without it upload by USB.
 
+## Update without a cable
+
+Open http://luke.local/update, choose `firmware.bin` and enter the update password. The first update sets the
+password, every later one asks for it. Forgotten: connect USB and send the line `clear update password` with 115200 baud. The arm
+has to stand still, and it stays stopped until the new firmware runs.
+Without a browser (write letters outside of a-z and 0-9 in the password like in a web address, for example `%21`):
+
+```sh
+curl --data-binary @firmware.bin -H "Content-Type: application/octet-stream" -H "X-Update-Password: ..." http://luke.local/update
+```
+
 ## Use
 
 Open http://luke.local for the description of the API, `/swagger.json` is the same for programs. The
@@ -64,5 +75,4 @@ library was not used. It is still in the history of git. If you built on it:
 
 ## Licence
 
-Apache License 2.0 like the whole repository. The libraries have their own, see [../THIRD-PARTY.md](../THIRD-PARTY.md),
-**ElegantOTA among them the AGPL-3.0**.
+Apache License 2.0 like the whole repository. The libraries have their own, see [../THIRD-PARTY.md](../THIRD-PARTY.md).

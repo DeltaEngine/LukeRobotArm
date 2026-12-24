@@ -40,6 +40,13 @@ namespace lukeRobot
 		MotionResult result;
 		if (!needsRelease() || !_motionMutex) return result;
 		xSemaphoreTake(_motionMutex, portMAX_DELAY);
+		if (_updating.load())
+		{
+			result.code = 409;
+			strcpy(result.error, "An update is running");
+			xSemaphoreGive(_motionMutex);
+			return result;
+		}
 		_servo.stopped.store(false);
 		_servo.forgetStoredBase();
 		if (initialized())

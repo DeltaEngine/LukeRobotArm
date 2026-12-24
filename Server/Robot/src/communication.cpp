@@ -3,6 +3,7 @@
 #include "setup.h"
 #include "Luke.h"
 #include "parameterConfig.h"
+#include "UpdatePage.h"
 String inputString = "";
 namespace lukeRobot
 {
@@ -138,7 +139,13 @@ void readSerialMonitor()
 			continue;
 		}
 		DebugPrint("Received Command: %s\n", inputString.c_str());
+		inputString.trim();
 		inputString.toLowerCase();
+		if (UpdatePage::command(inputString))
+		{
+			inputString = "";
+			continue;
+		}
 		processSerialSettings();
 		processSerialMovement();
 		processSerialGrip();
