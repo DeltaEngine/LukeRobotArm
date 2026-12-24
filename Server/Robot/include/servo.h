@@ -18,6 +18,8 @@ namespace lukeRobot
 		bool waitForServotoStop(byte id);
 		bool stopFailedServo(byte id);
 		bool mayMove();
+		bool _baseStored = false, _baseRight = false;
+		float _baseReading = NAN;
 		bool prepareWristBaseHoming();
 		bool configureCalibration(unsigned index);
 		bool applyCalibrationOffset(unsigned index);
@@ -60,6 +62,14 @@ namespace lukeRobot
 		bool homeBaseServo();
 		bool prepareGripHoming(bool columnCalibrate = true);
 		bool updateAcceleration();
-		void haltAll();
+		void haltAll(bool withBase = true);
+		bool recoverBase();
+		float basePosition(float reading);
+		void rememberBase(float position);
+		void rememberBaseTarget(int target);
+		bool storeBase();
+		void forgetStoredBase();
+		bool baseKnown = false, slow = false;
+		float baseNow = NAN;
 	};
 } // namespace lukeRobot

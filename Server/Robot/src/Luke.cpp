@@ -62,8 +62,9 @@ namespace lukeRobot
 	{
 		if (!stopped()) return false;
 		stopColumnHoming();
-		_servo.haltAll();
-		strcpy(lastError, "Stopped while homing; switch the robot off and on again");
+		_servo.haltAll(!_rehoming);
+		strcpy(lastError, _rehoming ? "Stopped while the column was homed; /release tries again"
+																: "Stopped while homing; switch the robot off and on again");
 		return true;
 	}
 
@@ -74,21 +75,52 @@ namespace lukeRobot
 			reason == ESP_RST_WDT;
 	}
 
+	const char *Luke::reasonToWait()
+	{
+		if (_servo.calibServos && !_servo.baseKnown && esp_reset_reason() != ESP_RST_POWERON)
+			return "Base angle unknown after a restart. Clear the area, then /release: the base turns slowly to its end stop";
+		if (restartedByFault())
+			return "Restarted after a fault. Clear the area, then /release: the arm moves to its start position";
+		return stopped() ? "Stopped before homing. Clear the area, then /release: the arm moves to its start position" : nullptr;
+	}
+
+	// Only motors were found so far, nothing has moved yet.
 	void Luke::waitForRelease()
 	{
-		if (restartedByFault()) stop();
-		if (!stopped()) return;
-		strcpy(lastError, "Stopped before homing; POST /release starts homing, the arm moves then");
+		_servo.recoverBase();
+		const char *reason = reasonToWait();
+		if (!reason) return;
+		stop();
+		_busy.store(false);
+		strcpy(lastError, reason);
 		ledStrip(255, 0, 0);
-		while (stopped()) delay(50);
+		_gamepadStarted = _gamepad.begin();
+		while (stopped())
+		{
+			_gamepad.update();
+			releaseByGamepad(_gamepad.isConnected() && _gamepad.getState().startButton);
+			delay(25);
+		}
+		_busy.store(true);
 		_stopPending.store(false);
+		lastError[0] = 0;
+	}
+
+	// Called while the arm stands. The new firmware needs the angle, or the base must be near the middle.
+	bool Luke::prepareRestart()
+	{
+		xSemaphoreTake(_motionMutex, portMAX_DELAY);
+		const bool ready = _servo.storeBase() || !_servo.baseKnown ||
+			fabsf(_servo.baseNow - _servo.servoInfo[BASE_SERVO_INDEX].centerPosition) <= 1000;
+		if (ready) stop();
+		xSemaphoreGive(_motionMutex);
+		return ready;
 	}
 
 	bool Luke::begin()
 	{
 		const esp_task_wdt_config_t watchdog = {2000, 1 << 0, true};
 		if (esp_task_wdt_reconfigure(&watchdog) != ESP_OK) esp_task_wdt_init(&watchdog);
-		waitForRelease();
 		_busy.store(true);
 		const bool ready = home();
 		if (!ready && homingStopped()) failInitialization(lastError);
@@ -106,13 +138,15 @@ namespace lukeRobot
 			return failInitialization("Failed to allocate motion synchronization");
 		loadCalibration();
 		if (!initializeMotors()) return false;
+		waitForRelease();
 		ledStrip(255, 128, 0, LEDMode::BLINK);
 		DebugPrint("Luke::begin %s Feetech motors\n", _servo.calibServos ? "homing" : "calibrating");
 		if (!(_servo.calibServos ? _servo.homeBaseServo() : _servo.calibrateServos()))
 			return failInitialization(_servo.getLastError());
 		DebugPrint("Luke::begin column %s\n", _calibDC ? "homing" : "calibration");
 		if (!homeColumn(!_calibDC) || !parkHomedPose()) return failInitialization(lastError);
-		_gamepad.begin();
+		_servo.slow = false;
+		if (!_gamepadStarted) _gamepad.begin();
 		if (xTaskCreatePinnedToCore(
 					lukeTaskWrapper, "motionExecutor", 8192, this, 1, &_lukeTaskHandle, 1) != pdPASS)
 			return failInitialization("Failed to start motion executor");
@@ -330,9 +364,40 @@ namespace lukeRobot
 		_dcMotor.leadScrewDisplacement = 0;
 		_dcMotor.targetPulses = 0;
 		_dcMotor.lockCurrentPosition();
+		_dcMotor.stalled = false;
 		_dcMotor.pidEnable = true;
 		DebugPrint("Luke::begin column home done, pulsesPerMM=%.2f\n", _dcMotor.pulsesPerMM);
 		return true;
+	}
+
+	const char *Luke::columnError() const
+	{
+		return _dcMotor.stalled
+			? "Column stalled. Remove the obstacle, empty the gripper, then /release: the column is homed again"
+			: "Column PID unavailable: home or calibrate column first";
+	}
+
+	// Runs in the motion task, so nothing else uses the motor bus. Each part has its own time limit.
+	void Luke::rehomeColumn()
+	{
+		esp_task_wdt_delete(nullptr);
+		_rehoming = true;
+		ledStrip(255, 128, 0, LEDMode::BLINK);
+		const bool ready = homeColumn(false) && parkHomedPose();
+		if (ready)
+			ledStrip(255, 255, 255);
+		else
+		{
+			homingStopped();
+			if (!lastError[0]) snprintf(lastError, sizeof(lastError), "%s", _servo.getLastError());
+			_dcMotor.pidEnable = false;
+			_dcMotor.stalled = true;
+			ledStrip(255, 0, 0, LEDMode::BLINK);
+		}
+		_rehoming = false;
+		_initialized.store(true);
+		_busy.store(false);
+		esp_task_wdt_add(nullptr);
 	}
 
 	bool Luke::identifyGripper()
@@ -490,6 +555,7 @@ namespace lukeRobot
 		{
 			esp_task_wdt_reset();
 			robot->motionTick();
+			if (robot->_homeColumnPending.exchange(false)) robot->rehomeColumn();
 			robot->gamepadUpdate();
 			vTaskDelay(pdMS_TO_TICKS(25));
 		}
@@ -501,10 +567,25 @@ namespace lukeRobot
 		return (raw > 0 ? 1.0f : -1.0f) * float(abs(raw) - deadzone) / float(100 - deadzone);
 	}
 
+	// The button must go down after the stop and stay down for 2 seconds, a short press is an accident.
+	void Luke::releaseByGamepad(bool pressed)
+	{
+		if (!pressed || !needsRelease())
+		{
+			_releaseArmed = !pressed;
+			_releaseSince = millis();
+		}
+		else if (_releaseArmed && millis() - _releaseSince >= 2000)
+		{
+			_releaseArmed = false;
+			release();
+		}
+	}
+
 	void Luke::gamepadUpdate()
 	{
 		_gamepad.update();
-		if (!_gamepad.isConnected()) return;
+		if (!_gamepad.isConnected()) return releaseByGamepad(false);
 		const auto &s = _gamepad.getState();
 		handleTeachButtons(s);
 		static bool prevL3 = false, prevSelect = false;
@@ -529,6 +610,7 @@ namespace lukeRobot
 		const float yaw = s.leftBumper ? rx : 0.0f;
 		const float grip = s.rightTrigger > 0 ? 1.0f : (s.leftTrigger > 0 ? -1.0f : 0.0f);
 		const bool active = x || y || z || base || arm || roll || pitch || yaw || grip;
+		releaseByGamepad(s.startButton && !active);
 		static bool wasActive = false;
 		if (active || wasActive)
 		{

@@ -60,7 +60,13 @@ namespace lukeRobot
 
 		void stop();
 		bool moving();
+		bool prepareRestart();
 		MotionResult release();
+		bool needsRelease() const
+		{
+			return stopped() || _dcMotor.stalled;
+		}
+
 		MotionResult execute(const Motion &motion, MotionMode mode = MotionMode::Wait);
 
 		MotionResult move(float targetX, float targetY, float targetZ, float speed = 65,
@@ -221,9 +227,13 @@ namespace lukeRobot
 		TaskHandle_t _lukeTaskHandle = nullptr;
 		static void lukeTaskWrapper(void *parameters);
 		void gamepadUpdate();
+		void releaseByGamepad(bool pressed);
+		uint32_t _releaseSince = 0;
+		bool _releaseArmed = false, _gamepadStarted = false;
 		bool failInitialization(const char *error);
 		bool home();
 		bool homingStopped();
+		const char *reasonToWait();
 		void waitForRelease();
 		void loadCalibration();
 		bool initializeMotors();
@@ -237,5 +247,9 @@ namespace lukeRobot
 		bool seekColumnEnd(bool up);
 		bool saveColumnCalibration();
 		bool homeColumn(bool calibrate);
+		const char *columnError() const;
+		void rehomeColumn();
+		std::atomic<bool> _homeColumnPending{false};
+		bool _rehoming = false;
 	};
 } // namespace lukeRobot

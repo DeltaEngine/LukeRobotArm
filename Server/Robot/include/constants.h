@@ -57,6 +57,7 @@ namespace Constants
 	constexpr uint16_t 	MS_PER_SECOND = 1000;
 	constexpr uint8_t 	MAX_NUMBER_OF_SERVOS		= 6;
 	constexpr uint16_t 	CALIBRATION_SPEED_STEPS	= 750;		// steps/s
+	constexpr int 			SLOW_SPEED_STEPS				= 375;		// steps/s, base 16 degrees/s
 	constexpr uint16_t 	LIMIT_TORQUE_THRESHOLD	= 300;		// 1-1000 range
 	constexpr uint16_t 	SERVO_INSTRUCTION_DELAY	= 2;			// ms between servo status polls
 	constexpr uint8_t 	SERVO_CALIBRATION_CONST	= 20;			// Position units

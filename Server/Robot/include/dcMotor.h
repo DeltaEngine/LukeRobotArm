@@ -23,6 +23,7 @@ namespace lukeRobot
 		float userSpeedFactor = 1;
 		volatile bool pidEnable = false;
 		volatile bool faulted = false;
+		volatile bool stalled = false;
 		volatile bool isDcMoving = false;
 		volatile long targetPulses = 0;
 		volatile int motionEndCounter = 0;

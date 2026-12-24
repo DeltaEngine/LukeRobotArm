@@ -251,7 +251,11 @@ void WebServer::initialize()
 			if (request->url() == "/ota/start")
 			{
 				if (refuseWhileMoving(request)) return;
-				luke.stop();
+				if (!luke.prepareRestart())
+				{
+					sendMessage(request, 409, "Base angle cannot be stored; move j1 between -80 and 80 first");
+					return;
+				}
 			}
 			next();
 		});
@@ -315,6 +319,7 @@ void WebServer::sendStatus(AsyncWebServerRequest *request)
 	document["servo_motors"] = luke.getDetectedMotorCount();
 	document["dc_motor"] = luke.dcMotorInitialized();
 	document["stopped"] = luke.stopped();
+	document["release_needed"] = luke.needsRelease();
 	luke.colorSnapshot(document["color"].to<JsonObject>());
 	if (visionState == VisionStatus::FOUND)
 		document["vision_ip"] = IPAddress(visionAddress.load()).toString();

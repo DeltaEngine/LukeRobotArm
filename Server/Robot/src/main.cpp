@@ -26,7 +26,7 @@ void setup()
 	setupWebServer();
 	DebugPrint("setup: web server\n");
 	setupOTA();
-	ArduinoOTA.onStart([]() { luke.stop(); });
+	ArduinoOTA.onStart([]() { luke.prepareRestart(); luke.stop(); });
 	DebugPrint("setup: ota\n");
 	requestVisionSearch();
 	DebugPrint("setup: vision search started\n");

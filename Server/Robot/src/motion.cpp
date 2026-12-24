@@ -38,14 +38,22 @@ namespace lukeRobot
 	MotionResult Luke::release()
 	{
 		MotionResult result;
-		if (!stopped() || !_motionMutex) return result;
+		if (!needsRelease() || !_motionMutex) return result;
 		xSemaphoreTake(_motionMutex, portMAX_DELAY);
 		_servo.stopped.store(false);
+		_servo.forgetStoredBase();
 		if (initialized())
 		{
 			lastError[0] = 0;
 			_replacePending = true;
 			ledStrip(255, 255, 255);
+			if (_dcMotor.stalled)
+			{
+				while (_motions.count) finishMotion(MotionState::Cancelled, "Released");
+				_busy.store(true);
+				_initialized.store(false);
+				_homeColumnPending.store(true);
+			}
 		}
 		xSemaphoreGive(_motionMutex);
 		return result;
@@ -289,7 +297,7 @@ namespace lukeRobot
 			(!std::isfinite(command.p) || command.p < 0 || command.p > parameters.movableZDistance))
 			return rejectCommand(error, size, "Column displacement outside calibrated travel");
 		if (std::isfinite(command.p) && !columnAvailable(includePending))
-			return rejectCommand(error, size, "Column PID unavailable: home or calibrate column first");
+			return rejectCommand(error, size, columnError());
 		if (command.jointMask & 1) joints.thetaOne = command.angles[0];
 		if (command.jointMask & 2)
 		{
@@ -348,8 +356,7 @@ namespace lukeRobot
 	{
 		if (!std::isfinite(command.x) || !std::isfinite(command.y) || !std::isfinite(command.z))
 			return rejectCommand(error, size, "Cartesian coordinates must be finite millimeters");
-		if (!columnAvailable(includePending))
-			return rejectCommand(error, size, "Column PID unavailable: home or calibrate column first");
+		if (!columnAvailable(includePending)) return rejectCommand(error, size, columnError());
 		if (command.type == CommandType::Trajectory &&
 			(!std::isfinite(command.clearance_z) || command.clearance_z < command.z))
 		{
@@ -403,21 +410,8 @@ namespace lukeRobot
 		if (!std::isfinite(position)) return NAN;
 		if (id == 1)
     {
-			static bool inRightHalf = false;
-			static float lastRaw = NAN;
-			if (!std::isfinite(lastRaw))
-			{
-				inRightHalf = (position <= 2048.0f);
-				lastRaw = position;
-			}
-			else
-			{
-				float dRaw = position - lastRaw;
-				if (dRaw < -2048.0f) inRightHalf = true;
-				else if (dRaw > 2048.0f) inRightHalf = false;
-				lastRaw = position;
-			}
-			position = (position * 0.5f) + (inRightHalf ? 2048.0f : 0.0f);
+			position = _servo.basePosition(position);
+			_servo.rememberBase(position);
     }
 		_servo.servoInfo[id - 1].currentPosition = lroundf(position);
 		const bool moving = _servo.servos.isMoving(id);
@@ -525,6 +519,7 @@ namespace lukeRobot
 			const float position = readable ? _measured[index] : _lastMeasured[index];
 			if (!std::isfinite(position)) continue;
 			_haltTargets[index] = lroundf(position);
+			if (index == 0) _servo.rememberBaseTarget(_haltTargets[index]);
 			_servo.servos.setTargetPosition(index + 1, _haltTargets[index], parameters.targetVelocitySteps);
 			_haltSent |= bit;
 		}
@@ -616,6 +611,7 @@ namespace lukeRobot
 					100));
 			expectedSeconds =
 				std::max(expectedSeconds, fabsf(_targets[id - 1] - _measured[id - 1]) / speed);
+			if (id == 1) _servo.rememberBaseTarget(_targets[0]);
 			if (!_servo.servos.setTargetPosition(id, _targets[id - 1], speed))
 				return rejectCommand(error, size, _servo.servos.getLastError());
 			_haltMask &= ~(1 << (id - 1));
@@ -772,7 +768,7 @@ namespace lukeRobot
 			distance += delta * Constants::DEGREE_TO_STS_SCALE;
 			if (delta > 1) reached = false;
 			if (!_dcMotor.pidEnable)
-				snprintf(error, size, "Column motor stalled or PID disabled before reaching target");
+				snprintf(error, size, "%s", _dcMotor.stalled ? columnError() : "Column motor stalled or PID disabled before reaching target");
 		}
 		return distance;
 	}
@@ -1022,7 +1018,9 @@ namespace lukeRobot
 						_motorTemperatures[index] + " C");
 			}
 		if (!_servo.calibServos) errors.add("Servo motors are not calibrated");
-		if (!_dcMotor.pidEnable)
+		if (_dcMotor.stalled)
+			errors.add(columnError());
+		else if (!_dcMotor.pidEnable)
 			errors.add(_dcMotor.faulted ? "Column motor stalled or driver faulted"
 																	: "Column is not homed or calibrated");
 		xSemaphoreGive(_motionMutex);

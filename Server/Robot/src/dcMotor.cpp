@@ -69,7 +69,7 @@ namespace lukeRobot
 			if (samples >= 15)
 			{
 				pidEnable = false;
-				faulted = true;
+				stalled = true;
 				samples = 0;
 				Serial.println("DC Motor Stalled! Please check the motor and try again.");
 				return true;

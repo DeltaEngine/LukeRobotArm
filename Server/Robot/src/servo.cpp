@@ -1,10 +1,124 @@
 #include "debug.h"
 #include "servo.h"
 #include "parameterConfig.h"
+#include <esp_attr.h>
+#include <algorithm>
 namespace lukeRobot
 {
 	using namespace Constants;
 	Servo::Servo(Parameters *params) : _params(params) {}
+
+	// The base servo turns twice in the range of the base, so each reading fits two angles, 180 degrees
+	// apart. This memory survives a crash, but not a power cut and not always an update.
+	struct BaseRecord
+	{
+		uint32_t magic;
+		int position, target;
+		uint32_t check;
+	};
+	RTC_NOINIT_ATTR static BaseRecord baseRecord;
+	static constexpr uint32_t BaseMagic = 0x4C554B45;
+	static constexpr int HalfTurn = 2048;
+
+	static uint32_t baseCheck()
+	{
+		return BaseMagic ^ uint32_t(baseRecord.position) ^ (uint32_t(baseRecord.target) << 16);
+	}
+
+	static bool baseRecordValid()
+	{
+		return baseRecord.magic == BaseMagic && baseRecord.check == baseCheck();
+	}
+
+	static void writeBaseRecord(int position, int target)
+	{
+		baseRecord.magic = 0;
+		baseRecord.position = position;
+		baseRecord.target = target;
+		baseRecord.check = baseCheck();
+		baseRecord.magic = BaseMagic;
+	}
+
+	void Servo::rememberBase(float position)
+	{
+		if (!baseKnown) return;
+		baseNow = position;
+		writeBaseRecord(lroundf(position), baseRecordValid() ? baseRecord.target : lroundf(position));
+	}
+
+	void Servo::rememberBaseTarget(int target)
+	{
+		if (baseKnown && std::isfinite(baseNow)) writeBaseRecord(lroundf(baseNow), target);
+	}
+
+	bool Servo::storeBase()
+	{
+		if (!baseKnown || !std::isfinite(baseNow)) return false;
+		_preferences.begin("lukeStorage", false);
+		_baseStored = _preferences.putInt("baseAt", lroundf(baseNow)) > 0;
+		_preferences.end();
+		return _baseStored;
+	}
+
+	void Servo::forgetStoredBase()
+	{
+		if (!_baseStored) return;
+		_preferences.begin("lukeStorage", false);
+		_preferences.remove("baseAt");
+		_preferences.end();
+		_baseStored = false;
+	}
+
+	float Servo::basePosition(float reading)
+	{
+		if (!std::isfinite(_baseReading))
+			_baseRight = reading <= HalfTurn;
+		else if (reading - _baseReading < -HalfTurn)
+			_baseRight = true;
+		else if (reading - _baseReading > HalfTurn)
+			_baseRight = false;
+		_baseReading = reading;
+		return reading / 2 + (_baseRight ? HalfTurn : 0);
+	}
+
+	// Decides between the two angles without moving. Only certain when exactly one fits the record.
+	bool Servo::recoverBase()
+	{
+		const auto reason = esp_reset_reason();
+		_preferences.begin("lukeStorage", false);
+		_baseStored = _preferences.isKey("baseAt");
+		const int stored = _baseStored ? _preferences.getInt("baseAt", 0) : 0;
+		_preferences.end();
+		int lowest = 1, highest = 0;
+		if (baseRecordValid() && (reason == ESP_RST_SW || reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT ||
+				reason == ESP_RST_TASK_WDT || reason == ESP_RST_WDT))
+		{
+			lowest = std::min(baseRecord.position, baseRecord.target) - 500;
+			highest = std::max(baseRecord.position, baseRecord.target) + 500;
+		}
+		else if (_baseStored && reason == ESP_RST_SW)
+		{
+			lowest = stored - 100;
+			highest = stored + 100;
+		}
+		baseRecord.magic = 0;
+		const byte id = servoInfo[BASE_SERVO_INDEX].servoId;
+		const uint32_t started = millis();
+		for (unsigned still = 0; calibServos && lowest <= highest && still < 3 && millis() - started < 5000; delay(20))
+			still = servos.isMoving(id) ? 0 : still + 1;
+		const float reading = calibServos && lowest <= highest ? readPosition(id) : NAN;
+		const float left = reading / 2, right = left + HalfTurn;
+		const bool leftFits = left >= lowest && left <= highest, rightFits = right >= lowest && right <= highest;
+		if (std::isfinite(reading) && leftFits != rightFits)
+		{
+			_baseRight = rightFits;
+			_baseReading = reading;
+			baseKnown = true;
+			rememberBase(rightFits ? right : left);
+		}
+		forgetStoredBase();
+		return baseKnown;
+	}
 
 	bool Servo::begin()
 	{
@@ -105,7 +219,7 @@ namespace lukeRobot
 			}
 		}
 		_preferences.putBool("calibServos", true);
-		calibServos = true;
+		calibServos = baseKnown = true;
 		_preferences.end();
 		return true;
 	}
@@ -322,19 +436,19 @@ namespace lukeRobot
 	{
 		bool s = true;
 		_error[0] = 0;
-		const auto reason = esp_reset_reason();
 		const auto baseId = servoInfo[BASE_SERVO_INDEX].servoId;
-		if (reason == ESP_RST_SW) return true;
+		if (baseKnown) return true;
+		slow = esp_reset_reason() != ESP_RST_POWERON;
 		if (!prepareWristBaseHoming()) return stopFailedServo(baseId);
 		s = s && servos.setTorqueLimit(baseId, _params->limitTorqueThreshold);
 		s = s && servos.setTargetVelocity(baseId, 0);
 		s = s && servos.setMode(baseId, STSMode::VELOCITY); delay(SERVO_REGISTER_DELAY_MS);
-		s = s && mayMove() && servos.setTargetVelocity(baseId, -CALIBRATION_SPEED_STEPS);
+		s = s && mayMove() && servos.setTargetVelocity(baseId, slow ? -SLOW_SPEED_STEPS : -CALIBRATION_SPEED_STEPS);
 		if(!s) return stopFailedServo(baseId);
 		delay(50);
 		if (!waitForServotoStop(baseId)) return false;
 		if (!mayMove()) return false;
-		servos.setTargetVelocity(baseId, _params->servoOneVelocity);
+		servos.setTargetVelocity(baseId, slow ? SLOW_SPEED_STEPS : _params->servoOneVelocity);
 		delay(100);
 		s = s && servos.setTargetVelocity(baseId, 0);
 		s = s && servos.setTorqueEnabled(baseId, false);
@@ -349,18 +463,19 @@ namespace lukeRobot
 		if(!s) return stopFailedServo(baseId);
 		delay(50);
 		if (!waitForServotoStop(baseId)) return false;
+		baseKnown = true;
 		return true;
 	}
 
 	// Works while turning (speed 0) and while going to a position (the position is here).
-	void Servo::haltAll()
+	void Servo::haltAll(bool withBase)
 	{
 		for (int attempt = 0; attempt < 3; ++attempt)
 		{
 			for (unsigned index = 0; index < MAX_NUMBER_OF_SERVOS; ++index)
 			{
 				const byte id = index + 1;
-				if (!detected[index]) continue;
+				if (!detected[index] || (index == BASE_SERVO_INDEX && !withBase)) continue;
 				const float position = index == BASE_SERVO_INDEX ? NAN : readPosition(id);
 				if (std::isfinite(position))
 				{
@@ -370,6 +485,9 @@ namespace lukeRobot
 				// The base shows the same reading twice in its range, so its position cannot be held here.
 				servos.setTargetVelocity(id, 0);
 				servos.setTorqueEnabled(id, false);
+				if (index != BASE_SERVO_INDEX) continue;
+				baseKnown = false;
+				baseRecord.magic = 0;
 			}
 			delay(20);
 		}
@@ -378,7 +496,7 @@ namespace lukeRobot
 	bool Servo::mayMove()
 	{
 		if (!stopped.load()) return true;
-		haltAll();
+		haltAll(!baseKnown);
 		snprintf(_error, sizeof(_error), "Stopped");
 		return false;
 	}
@@ -394,6 +512,7 @@ namespace lukeRobot
 		if (!mayMove()) return false;
 		if (speed == -1)
 			speed = (id == 1) ? _params->servoOneVelocity :  _params->targetVelocitySteps;
+		if (slow) speed = std::min(speed, SLOW_SPEED_STEPS);
 		delay(10);
 		servos.setTargetPosition(id, position, speed);
 		servoInfo[id - 1].currentPosition = position;
@@ -414,6 +533,8 @@ namespace lukeRobot
 				snprintf(_error, sizeof(_error), "Luke servo ID %u outside 1..6", unsigned(id[index]));
 				return false;
 			}
+		if (slow)
+			for (unsigned index = 0; index < numberofServos; ++index) speed[index] = std::min(speed[index], SLOW_SPEED_STEPS);
 		if (!mayMove()) return false;
 		if (!servos.setTargetPositions(numberofServos, id, position, speed)) return false;
 		for (int index = 0; index < numberofServos; index++)

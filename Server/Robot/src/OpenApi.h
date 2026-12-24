@@ -46,6 +46,10 @@ static const char openApiJSON[] = R"OPENAPI({
                       "type": "boolean",
                       "description": "True after /stop until /release. Nothing moves in this state."
                     },
+                    "release_needed": {
+                      "type": "boolean",
+                      "description": "True when only /release helps: after a stop, after a restart that needs a look at the robot, and after the column stalled. errors says what happens then."
+                    },
                     "dc_motor": {
                       "type": "boolean",
                       "description": "True when the column motor driver is available."
@@ -546,7 +550,7 @@ static const char openApiJSON[] = R"OPENAPI({
           "methods"
         ],
         "summary": "Allow moving again after a stop",
-        "description": "Nothing moves by itself, the cancelled motions are gone. Look at the robot before you call this.",
+        "description": "After /stop nothing moves by itself, the cancelled motions are gone. The arm does move after a restart that asks for it, and after a stall of the column, which is homed again. errors in /status says so before. Look at the robot before you call this. On a gamepad: hold Start for 2 seconds without moving a stick.",
         "responses": {
           "200": {
             "description": "Released, or it was not stopped."
