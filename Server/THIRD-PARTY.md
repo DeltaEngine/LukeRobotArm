@@ -68,3 +68,21 @@ sound of the voice.
 
 Many other free voices are not free for this: they are trained from a voice whose recordings are for research only. Read
 the model card, also the line about the training, before you take another one.
+
+## Website, the tag detector
+
+Not firmware: the camera page of the website finds tags with the files in `lukerobotarm.com/public/apriltag`. The texts
+of the first two licences lie beside them. What the website takes from npm is named in `lukerobotarm.com/package.json`
+and not listed here.
+
+| Part | Version | Licence |
+|---|---|---|
+| [AprilTag](https://github.com/AprilRobotics/apriltag), built into `apriltag_wasm.wasm` | not recorded, built for the family tagCircle21h7 | BSD-2-Clause, Copyright 2013-2016 The Regents of The University of Michigan, text in `LICENSE-AprilTag.txt` |
+| [apriltag-js-standalone](https://github.com/arenaxr/apriltag-js-standalone): its wrapper in `apriltag_wasm.wasm`, and `apriltag.js`, `video_process.js`, `index.html`, changed here | not recorded | BSD-3-Clause, Copyright 2020 The CONIX Research Center, text in `LICENSE-apriltag-js-standalone.txt` |
+| `base64.js`, from the same project, there from a [gist](https://gist.github.com/enepomnyaschih/72c423f727d395eeaa09697058238727) | | MIT, Copyright 2020 Egor Nepomnyaschih, text in its head |
+| `main.js` and `main.css`, from the same project, there from the [WebRTC samples](https://github.com/webrtc/samples) | | BSD-3-Clause, Copyright 2015 The WebRTC project authors, their heads say where the text is |
+
+`apriltag_wasm.js` and the rest of `apriltag_wasm.wasm` are the runtime that
+[Emscripten](https://github.com/emscripten-core/emscripten) adds when it builds them (MIT or University of
+Illinois/NCSA, its C library musl is MIT). The example page in the folder loads
+[Comlink](https://github.com/GoogleChromeLabs/comlink) (Apache-2.0) from unpkg.com, the camera page does not.
