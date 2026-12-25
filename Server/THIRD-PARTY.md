@@ -5,21 +5,19 @@ ours. The libraries are not in this repository: the build downloads them in the 
 
 ## If you pass on a built firmware or a device with it
 
-- **ElegantOTA, the page for updates (`/update`), is under the AGPL-3.0**, in both firmwares. Whoever passes on a firmware
-  with it has to offer the complete source of that firmware under the terms of the AGPL. The maker also sells a
-  commercial licence (ElegantOTA Pro).
 - **ESP32Encoder** in the robot firmware asks for this sentence with every copy:
 
   > This product includes software developed by the "Universidad de Palermo, Argentina" (http://www.palermo.edu/).
 
 - The LGPL parts must stay replaceable by a changed version. With the source here and a build this is the case.
 - The speech and video parts of Espressif may only be used on chips of Espressif.
+- Firmware built from a state before 2026-12-24 (before the commits 03fba66 for the robot and dc18753 for the camera)
+  still contains ElegantOTA 3.1.7 under the AGPL-3.0, so such a build is not passed on.
 
 ## Robot
 
 | Part | Version | Licence |
 |---|---|---|
-| [ElegantOTA](https://github.com/ayushsharma82/ElegantOTA) | 3.1.7 | **AGPL-3.0** |
 | [ESP32Encoder](https://github.com/madhephaestus/ESP32Encoder) | 6.0.0, commit 6fb355c | own text like BSD with the acknowledgement above |
 | [ESPAsyncWebServer](https://github.com/me-no-dev/ESPAsyncWebServer) | 3.6.0, commit ad3741d | LGPL-3.0 |
 | [AsyncTCP](https://github.com/me-no-dev/AsyncTCP) | 3.3.2, commit ef448a8 | LGPL-3.0 |
@@ -33,7 +31,6 @@ ours. The libraries are not in this repository: the build downloads them in the 
 
 | Part | Version | Licence |
 |---|---|---|
-| [ElegantOTA](https://github.com/ayushsharma82/ElegantOTA) | 3.1.7 | **AGPL-3.0** |
 | [ESPAsyncWebServer](https://github.com/ESP32Async/ESPAsyncWebServer) | 3.12.1 | LGPL-3.0 |
 | [AsyncTCP](https://github.com/ESP32Async/AsyncTCP) | 3.6.1 | LGPL-3.0 |
 | [Adafruit NeoPixel](https://github.com/adafruit/Adafruit_NeoPixel) | 1.16.0 | LGPL-3.0 |

@@ -25,7 +25,7 @@ If you just want to use your Luke Robot Arm, you don't have to download anything
 ## Server
 The firmware of the robot is in [Server/Robot](Server/Robot), the one of the vision module in [Server/Camera](Server/Camera). Both are Arduino projects for the ESP32. This is the heart of the robot arm, it is the server that controls the robot arm and communicates with the phone app. It is pretty dumb, low power and can stay on all the time. It just follows the instructions you give it, all the fancy stuff happens on the [LukeRobotArm.com](https://lukerobotarm.com) app, usually launched from a phone (Android or iOS), but can be also used from your laptop or PC (Windows, Mac, Linux) to control Luke.
 
-The code here is under the Apache License 2.0. The parts of others and their licences, one of them the AGPL-3.0, are in [Server/THIRD-PARTY.md](Server/THIRD-PARTY.md).
+The code here is under the Apache License 2.0. The parts of others and their licences are in [Server/THIRD-PARTY.md](Server/THIRD-PARTY.md).
 
 ## Wiki
 In the [Wiki page](https://github.com/DeltaEngine/LukeRobotArm/wiki) you can find everything you need to get your Robot running, from getting it out of the box until it executes your commands.
