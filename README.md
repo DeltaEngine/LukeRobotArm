@@ -33,7 +33,7 @@ In the [Wiki page](https://github.com/DeltaEngine/LukeRobotArm/wiki) you can fin
 * [First setup](https://github.com/DeltaEngine/LukeRobotArm/wiki/First-setup)
 * [Camera Calibration](https://github.com/DeltaEngine/LukeRobotArm/wiki/Camera-Calibration)
 * [Control modes](https://github.com/DeltaEngine/LukeRobotArm/wiki/Control-modes)
-* [Swagger API](https://github.com/DeltaEngine/LukeRobotArm/wiki/Swagger-API)
+* [API](https://github.com/DeltaEngine/LukeRobotArm/wiki/API)
 * [Object Detection](https://github.com/DeltaEngine/LukeRobotArm/wiki/Object-Detection)
 * [Troubleshooting](https://github.com/DeltaEngine/LukeRobotArm/wiki/Troubleshooting)
 
