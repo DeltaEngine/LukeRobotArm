@@ -1,6 +1,5 @@
 import { catalog } from '../catalog';
 import { getDiscoveredRobot, isLukeHostname } from '../discovery';
-import { callStrict, isStrictReady } from '../strictBridge';
 import html from './Control.html?raw';
 import {
   connect,
@@ -171,13 +170,17 @@ export default function Connect() {
 
   container.querySelector('#sendBtn')?.addEventListener('click', () => {
     const input = container.querySelector('#commandInput') as HTMLInputElement;
-    if (isStrictReady()) {
-      const parsed = callStrict<unknown>({ op: 'parseRaw', raw: input.value });
-      if (parsed) send(parsed);
-      return;
-    }
+    // Plain TypeScript: a stop typed here must not need the WASM.
     const cmd = input.value.trim();
-    if (cmd) sendCommand(cmd);
+    if (!cmd) return;
+    let parsed: unknown;
+    try {
+      parsed = cmd.startsWith('{') ? JSON.parse(cmd) : null;
+    } catch {
+      parsed = null;
+    }
+    if (parsed) send(parsed);
+    else sendCommand(cmd);
   });
 
   container.querySelector('#playerResetBtn')?.addEventListener('click', () => {

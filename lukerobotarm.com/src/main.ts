@@ -55,7 +55,26 @@ function setActiveButton(page: string) {
   });
 }
 
+/** The pages are built with the logic in the WASM. When it is missing or fails, say so: never an empty page. */
+function showFailure(error: unknown) {
+  if (!content) return;
+  console.error(error);
+  content.innerHTML = `<section class="content-section"><h2>This page did not load completely</h2>
+    <p class="lead">A part of the site could not be loaded. Please check your connection and load the page again.</p>
+    <p><button type="button" class="btn-primary" id="reloadBtn">Load again</button></p><p id="failureDetail"></p></section>`;
+  content.querySelector('#reloadBtn')?.addEventListener('click', () => location.reload());
+  content.querySelector('#failureDetail')!.textContent = error instanceof Error ? error.message : String(error);
+}
+
 function showPage(raw: string) {
+  try {
+    buildPage(raw);
+  } catch (error) {
+    showFailure(error);
+  }
+}
+
+function buildPage(raw: string) {
   if (!content) return;
   const page = resolvePage(raw);
   if (!page) return;
@@ -87,13 +106,18 @@ function showPage(raw: string) {
 
 menuButtons.forEach((btnId) => {
   document.getElementById(btnId)?.addEventListener('click', () => {
-    void initStrict().then(() => showPage(btnId.replace('Btn', '').toLowerCase()));
+    void initStrict().then(() => showPage(btnId.replace('Btn', '').toLowerCase()), showFailure);
   });
 });
 
+/** Without the WASM the overview, which then shows the failure. */
 function initialPage(): string {
   const hash = location.hash.replace('#', '').toLowerCase();
-  return resolvePage(hash) || 'overview';
+  try {
+    return resolvePage(hash) || 'overview';
+  } catch {
+    return 'overview';
+  }
 }
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -101,17 +125,22 @@ window.addEventListener('DOMContentLoaded', () => {
   // (Assembly would open a second Luke session).
   let shown = false;
   menuButtons.forEach((id) => document.getElementById(id)?.addEventListener('click', () => (shown = true)));
-  void Promise.all([loadCatalog(), initStrict()]).finally(() => {
+  void Promise.all([loadCatalog(), initStrict()]).catch(() => {}).finally(() => {
     if (!shown) showPage(initialPage());
   });
 });
 
 window.addEventListener('hashchange', () => {
   const raw = location.hash.replace('#', '').toLowerCase();
-  const page = resolvePage(raw);
-  if (!page) return;
-  if (page === currentPage) {
-    if (isAssemblyAnchor(raw)) showLukeSection(raw);
+  try {
+    const page = resolvePage(raw);
+    if (!page) return;
+    if (page === currentPage) {
+      if (isAssemblyAnchor(raw)) showLukeSection(raw);
+      return;
+    }
+  } catch (error) {
+    showFailure(error);
     return;
   }
   showPage(raw);

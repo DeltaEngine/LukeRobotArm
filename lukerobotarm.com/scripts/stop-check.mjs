@@ -3,7 +3,22 @@ import assert from 'node:assert/strict';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isStop = (motion) => motion.description === 'Stop';
-const { openHttp } = await import(new URL(process.argv[2] ?? '../src/robotHttp.ts', import.meta.url));
+const { openHttp, stops, isStop: isStopCommand } = await import(new URL(process.argv[2] ?? '../src/robotHttp.ts', import.meta.url));
+const { initStrict, swapStrict, callStrict } = await import(new URL('../src/strictBridge.ts', import.meta.url));
+await initStrict();
+
+/** Runs `use` with another runtime in place of the WASM, null is none. `use` gets the real one. */
+async function withStrict(runtime, use) {
+  const real = swapStrict(runtime);
+  try { return await use(real); } finally { swapStrict(real); }
+}
+/** The real WASM, only the answer to `toMotion` is `answer`. */
+const wrongMotion = (real, answer) => (line) => (JSON.parse(line).op === 'toMotion' ? answer : real(line));
+const COMMANDS = [
+  { command: 'home' }, { command: 'reset' }, { command: 'gripper', open: true }, { command: 'move', direction: 'up' },
+  { command: 'set_joints', joints: { j1: 1, j2: 2, j3: 3, j4: 4, j5: 5 } }, { command: 'play', sequence: [{ type: 'grip', percent: 1 }] },
+];
+const HAND_STOP = [{ type: 'joints', j3: 5 }];
 
 /** `delays` in ms per path, `lost` drops requests, `refuse` answers 400, `next` knows /stop and /connect. Commands take effect when they arrive. */
 async function robot({ delays = {}, arrives = 0, refuse = () => false, next = false }, use) {
@@ -247,13 +262,146 @@ const checks = {
     });
     delete globalThis.navigator;
   },
+  'without the WASM the stop goes out with the last angles, and no command does': () => withStrict(null, () => robot({}, async ({ http, taken, lines }) => {
+    assert.ok(!http.isUp() && http.takes({ command: 'stop' }) && !http.takes({ command: 'home' }));
+    for (const command of COMMANDS) http.send(command);
+    await wait(100);
+    assert.equal(taken.length, 0, `sent without the WASM: ${JSON.stringify(last(taken))}`);
+    assert.equal(lines.filter((line) => line.includes('is not loaded')).length, 1 + COMMANDS.length, lines.join('\n'));
+    const clicked = performance.now();
+    http.send({ command: 'stop' });
+    await wait(100);
+    assert.deepEqual(taken.map(({ motion }) => motion.commands), [HAND_STOP]);
+    assert.ok(taken[0].at - clicked < 50);
+  })),
+  'without the WASM a robot with /stop gets it, and the release works': () => withStrict(null, () => robot({ next: true }, async ({ http, state }) => {
+    http.send({ command: 'stop' });
+    await wait(50);
+    assert.ok(state.stopped);
+    http.send({ command: 'release' });
+    await wait(50);
+    assert.deepEqual([state.stopped, state.paths], [false, ['/stop', '/connect', '/release']]);
+  })),
+  'a WASM that throws or answers nothing: the stop goes out, no command does': async () => {
+    const broken = [() => { throw new Error('unreachable'); }, () => '', () => 'Error: InvalidNumber', () => '{"cut', () => '{"error":"KeyNotFound"}'];
+    for (const runtime of broken) {
+      await withStrict(runtime, () => robot({}, async ({ http, taken }) => {
+        for (const command of COMMANDS) http.send(command);
+        await wait(100);
+        assert.equal(taken.length, 0, `${runtime}: sent ${JSON.stringify(last(taken))}`);
+        http.send({ command: 'stop' });
+        await wait(100);
+        assert.deepEqual(taken.map(({ motion }) => motion.commands), [HAND_STOP], String(runtime));
+      }));
+    }
+  },
+  'a WASM that fails while the arm moves: the stop goes out at once, never asking it': () => robot({ next: true }, async ({ http, state }) => {
+    http.send({ command: 'home' });
+    state.isMoving = true;
+    await wait(1100);
+    let asked = 0;
+    await withStrict(() => { asked++; throw new Error('unreachable'); }, async () => {
+      http.send({ command: 'stop' });
+      const before = asked;
+      await wait(20);
+      assert.ok(state.stopped, 'no stop within 20 ms');
+      assert.equal(before, 0, 'the stop asked the WASM before it was sent');
+    });
+  }),
+  'a wrong answer of the WASM never becomes a command': async () => {
+    const wrong = ['', 'null', '7', '"home"', '[]', '{}', '{"ok":true}', '{"ok":true,"motion":null}', '{"ok":true,"motion":0}',
+      '{"ok":true,"motion":"abc"}', '{"ok":true,"motion":[]}', '{"ok":true,"motion":{}}', '{"ok":true,"motion":{"commands":null}}',
+      '{"ok":"yes","motion":{"commands":[]}}', '{"ok":false,"motion":{"commands":[{"type":"grip","percent":1}]}}'];
+    for (const answer of wrong) {
+      await initStrict();
+      await withStrict(null, (real) => withStrict(wrongMotion(real, answer), () => robot({}, async ({ http, taken, lines }) => {
+        assert.ok(http.isUp(), 'the robot is not up');
+        for (const command of COMMANDS) http.send(command);
+        await wait(100);
+        assert.equal(taken.length, 0, `${answer}: sent ${JSON.stringify(last(taken))}`);
+        assert.equal(lines.filter((line) => line.startsWith('⚠️')).length, COMMANDS.length, `${answer}: ${lines.join('\n')}`);
+      })));
+    }
+  },
+  'a command from before the WASM was there does not run when it arrives': async () => {
+    const real = swapStrict(null);
+    try {
+      await robot({}, async ({ http, taken }) => {
+        http.send({ command: 'home' });
+        http.send({ command: 'gripper', open: true });
+        await wait(50);
+        swapStrict(real);
+        await wait(1200);
+        assert.ok(http.isUp(), 'the robot is not up with the WASM');
+        assert.equal(taken.length, 0, `ran late: ${JSON.stringify(last(taken))}`);
+        http.send({ command: 'gripper', open: true });
+        await wait(100);
+        assert.deepEqual(taken.map(({ motion }) => motion.commands), [[{ type: 'grip', percent: 100 }]]);
+      });
+    } finally { swapStrict(real); }
+  },
+  'values that are missing or of the wrong kind never become a command': () => robot({}, async ({ http, taken, lines }) => {
+    const wrong = [null, 7, 'stop it', [], {}, { command: null }, { command: 'gripper' }, { command: 'gripper', open: 1 }, { command: 'gripper', open: 'false' },
+      { command: 'set_joints' }, { command: 'set_joints', joints: {} }, { command: 'set_joints', joints: { j1: 1, j2: 2, j3: 3, j4: 4 } },
+      { command: 'set_joints', joints: { j1: null, j2: 2, j3: 3, j4: 4, j5: 5 } }, { command: 'set_joints', joints: { j1: '1', j2: 2, j3: 3, j4: 4, j5: 5 } },
+      { command: 'set_joints', joints: { j1: NaN, j2: Infinity, j3: 3, j4: 4, j5: 5 } }, { command: 'move' }, { command: 'move', direction: 'sideways' },
+      { command: 'move', direction: null }, { command: 'play' }, { command: 'play', sequence: null }, { command: 'play', sequence: 0 },
+      { command: 'play', sequence: 'abc' }, { command: 'play', sequence: {} }, { command: 'fly' }, { commands: null, mode: '' }];
+    for (const payload of wrong) http.send(payload);
+    await wait(300);
+    assert.equal(taken.length, 0, `sent ${JSON.stringify(last(taken))}`);
+    assert.equal(lines.filter((line) => line.startsWith('⚠️')).length, wrong.length, lines.join('\n'));
+  }),
+  'an answer of the robot without numbers never becomes a command': async () => {
+    const answers = { '/parameters': [{}, { movableZDistance: null }, { movableZDistance: '420' }], '/position': [{}, { motors: [] }, { cartesian_mm: { x: 1, y: null, z: 3 } }] };
+    for (const [path, list] of Object.entries(answers)) {
+      for (const value of list) {
+        await robot({}, async ({ http, taken }) => {
+          const fetching = globalThis.fetch;
+          globalThis.fetch = async (url, options) => (url.endsWith(path) ? new Response(JSON.stringify(value)) : fetching(url, options));
+          for (const command of COMMANDS.slice(0, 5)) if (command.command !== 'gripper') http.send(command);
+          await wait(100);
+          const needs = path === '/parameters' ? ['Home', 'Joint pose'] : ['Home', 'Move up'];
+          const sent = taken.map(({ motion }) => motion.description).filter((description) => needs.includes(description));
+          // A robot that names no motors has none to turn home: only the column goes to the middle.
+          assert.deepEqual(sent, path === '/position' && value.motors ? ['Home', 'Home'] : [], `${path} ${JSON.stringify(value)}`);
+        });
+      }
+    }
+  },
+  'the stop of the page and the one in Strict are the same': () => {
+    const motors = (...list) => ({ motors: list });
+    const positions = [null, {}, { motors: null }, { motors: 'none' }, { motors: {} }, motors(), motors(null, 7, 'Base', []),
+      motors({ name: 'Base', angle: 20 }), motors({ name: 'Hand rotation', angle: 5 }), motors({ name: 'Wrist roll', angle: -7.25 }),
+      motors({ name: 'Hand pitch', angle: 1 }, { name: 'Gripper rotation', angle: 2 }), motors({ name: 'Wrist yaw', angle: 3 }, { name: 'Wrist pitch', angle: 4 }),
+      motors({ name: 'Hand rotation', angle: 1 }, { name: 'Wrist roll', angle: 2 }), motors({ name: 'Hand rotation' }, { name: 'Hand pitch', angle: 0 }),
+      motors({ name: 'Hand rotation', angle: null }), motors({ name: 'Hand rotation', angle: '5' }), motors({ name: 'Hand rotation', angle: true }),
+      motors({ name: 'Hand rotation', angle: [5] }), motors({ name: 'hand rotation', angle: 5 }), motors({ name: 'Gripper', percent: 0 }),
+      motors({ name: 'Gripper', percent: 100 }, { name: 'Gripper', percent: 1 }), motors({ name: 'Gripper' }, { name: 'Gripper', percent: 1 }),
+      motors({ name: 'Gripper', percent: null }), motors({ name: 'Gripper', percent: '40' }), motors({ name: 'Gripper', angle: 3 }),
+      motors({ name: 'Wrist yaw', angle: -1 }, { name: 'Gripper', percent: -1 }), motors({ name: 'Hand pitch', angle: 0 }, { name: 'Gripper', percent: 0 }),
+      motors({ name: 'Hand rotation', angle: 1e21 }, { name: 'Gripper', percent: 1e-7 }), motors({ name: 'Hand rotation', angle: -0.1 }, { name: 'Gripper', percent: 33.3 })];
+    for (const position of positions) {
+      const page = stops(position);
+      assert.deepEqual(callStrict({ op: 'stops', position }), page, JSON.stringify(position));
+      assert.ok(page.length && page.every(({ mode, commands }) => mode === 'replace' && commands.length === 1), JSON.stringify(position));
+      assert.ok(Object.values(page[0].commands[0]).slice(1).every(Number.isFinite), JSON.stringify(page));
+    }
+    const payloads = [{ command: 'stop' }, { command: 'move', direction: 'stop' }, { command: 'STOP' }, { command: ' stop' }, { command: ['stop'] },
+      { command: 'move' }, { command: 'move', direction: null }, { command: 'home', direction: 'stop' }, { direction: 'stop' }, {}, { command: null }];
+    for (const payload of payloads) assert.equal(callStrict({ op: 'isStop', payload }), isStopCommand(payload), JSON.stringify(payload));
+    assert.ok(!isStopCommand(null) && !isStopCommand('stop') && isStopCommand({ command: 'stop', extra: 1 }));
+  },
   'limits come from the robot, if it has them': async () => {
     await robot({ next: true }, async ({ state }) => assert.deepEqual(state.arm.limits, { j1: { min: -170, max: 160 }, j4: { min: -90, max: 80 } }));
     await robot({}, async ({ state }) => assert.deepEqual([state.arm.limits, state.arm.needsRelease], [null, false]));
   },
 };
 let failed = 0;
+// CHECK=<part of a name> runs only those and shows the whole failure.
+const only = process.env.CHECK;
 for (const [name, check] of Object.entries(checks)) {
-  try { await check(); console.log(`ok    ${name}`); } catch (error) { failed++; console.log(`FAILS ${name}: ${error.message.split('\n')[0]}`); }
+  if (only && !name.includes(only)) continue;
+  try { await check(); console.log(`ok    ${name}`); } catch (error) { failed++; console.log(`FAILS ${name}: ${only ? error.message : error.message.split('\n')[0]}`); }
 }
 process.exit(failed ? 1 : 0);

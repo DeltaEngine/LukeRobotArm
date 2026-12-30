@@ -1,4 +1,8 @@
-/** Browser HTTP transport for the robot's API 4.0.0 to 5.0.0. Logic lives in ../LukeWeb. Only used with `vite --mode fake`. */
+/**
+ * Browser HTTP transport for the robot's API 4.0.0 to 5.0.0. Only used with `vite --mode fake`. Commands, pose and
+ * status are worked out in ../LukeWeb (Strict, WASM). The stop is plain TypeScript: it must work when the WASM is
+ * missing, late or broken. `npm run stop-check` holds both to that.
+ */
 import { callStrict, initStrict, isStrictReady } from './strictBridge.ts';
 
 type Position = {
@@ -29,6 +33,11 @@ const RETRY_MS = 100;
 const TOKEN_KEY = 'luke-robot-token';
 // The arm halts when this page gives no sign of life for so long. Two lost answers in a row take 8 seconds.
 const HALT_AFTER_S = 10;
+const NO_COMMAND = 'The HTTP API has no such command';
+// The firmware r161 and its own API description name the hand motors differently.
+const HAND_JOINTS: Record<string, string> = {
+  'Hand rotation': 'j3', 'Hand pitch': 'j4', 'Gripper rotation': 'j5', 'Wrist roll': 'j3', 'Wrist pitch': 'j4', 'Wrist yaw': 'j5',
+};
 
 class Refused extends Error {
   status: number;
@@ -76,9 +85,29 @@ function keepScreenOn(isMoving: boolean) {
   }
 }
 
+/**
+ * `replace` ends all work at once. Its command must be valid and must not move the arm: the last known angle of one
+ * hand motor, or the gripper. The position is not asked for first, the arm would move on until the answer is there.
+ * The same as `stops` in ../LukeWeb/RobotPose.strict, which is never asked for a stop.
+ */
+export function stops(last: Position | null): Motion[] {
+  const motors = Array.isArray(last?.motors) ? last.motors : [];
+  const angles: Record<string, number> = {};
+  for (const motor of motors) {
+    if (HAND_JOINTS[motor?.name] && typeof motor.angle === 'number') angles[HAND_JOINTS[motor.name]] = motor.angle;
+  }
+  const hand = ['j3', 'j4', 'j5'].find((joint) => joint in angles) ?? 'j3';
+  const percent = motors.find((motor) => motor?.name === 'Gripper')?.percent;
+  const commands: Command[] = [{ type: 'joints', [hand]: angles[hand] ?? 0 }];
+  if (typeof percent === 'number') commands.push({ type: 'grip', percent });
+  return commands.map((command) => ({ mode: 'replace', description: 'Stop', commands: [command] }));
+}
+
+/** Never waits for the WASM: a command from before it was there must not run when it arrives. */
 async function toMotion(payload: any): Promise<Motion> {
-  if (!isStrictReady()) await initStrict();
+  if (!payload || typeof payload !== 'object') throw new Error(NO_COMMAND);
   if (payload.commands || payload.mode) return payload;
+  if (!isStrictReady()) throw new Error('The control logic (LukeWeb.wasm) is not loaded, only Stop and Release work');
   let position: Position | undefined;
   let parameters: unknown;
   if (payload.command === 'set_joints') parameters = await ask('/parameters');
@@ -91,14 +120,16 @@ async function toMotion(payload: any): Promise<Motion> {
     position: position ?? {},
     parameters: parameters ?? {},
   });
-  if (!res.ok) throw new Error(res.error || 'The HTTP API has no such command');
-  return res.motion!;
+  const motion = res?.ok === true ? res.motion : undefined;
+  // Nothing but a motion with a list of commands or a mode goes to the robot, whatever the WASM answers.
+  if (!motion || typeof motion !== 'object' || !(Array.isArray(motion.commands) || typeof motion.mode === 'string')) {
+    throw new Error(res?.error || NO_COMMAND);
+  }
+  return motion;
 }
 
-const isStop = (payload: any) =>
-  isStrictReady()
-    ? callStrict<boolean>({ op: 'isStop', payload })
-    : payload.command === 'stop' || (payload.command === 'move' && payload.direction === 'stop');
+export const isStop = (payload: any) =>
+  payload?.command === 'stop' || (payload?.command === 'move' && payload?.direction === 'stop');
 
 export function openHttp({ up, down, log, arm, seen }: Events) {
   let isOpen = true;
@@ -116,7 +147,9 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
   let isMoving = false;
   let isWatched = false;
   let lastSign = 0;
+  let isMissingTold = false;
   let work: Promise<void> = Promise.resolve();
+  initStrict().catch(() => {});
 
   function report(isAnswering: boolean) {
     if (!isOpen || isUp === isAnswering) return;
@@ -170,7 +203,6 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
     }
     lastSign = Date.now();
     keepScreenOn(isMoving);
-    last = position;
     isWatched = info.isWatched;
     if (isOpen) seen?.({ pose: info.pose, isMoving: isWatched });
   }
@@ -178,7 +210,9 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
   async function look() {
     const given = isUsing() && token;
     const status = await ask('/status', undefined, 'GET', isUsing());
-    const first = callStrict<{ clearToken: boolean; hasStop: boolean; isReady: boolean; needsRelease: boolean; text: string }>({
+    // Plain, like the last angles: the stop has to know its way also when the WASM fails.
+    hasStop = status.stopped !== undefined;
+    const first = callStrict<{ clearToken: boolean; isReady: boolean; needsRelease: boolean; text: string }>({
       op: 'status',
       status,
       refusal,
@@ -186,7 +220,6 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
       givenToken: Boolean(given && given === token),
     });
     if (first.clearToken) keepToken('');
-    hasStop = first.hasStop;
     if (!first.isReady) hasLimits = false;
     else if (!hasLimits) {
       const parameters = await ask('/parameters');
@@ -208,14 +241,18 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
 
   async function poll() {
     try {
-      const position = isStrictReady()
-        ? await ask('/position', undefined, 'GET', isUsing())
-        : (await Promise.all([ask('/position', undefined, 'GET', isUsing()), initStrict()]))[0];
-      follow(position);
-      await look();
+      // Kept before the WASM is asked: the stop needs the last angles also when the WASM fails.
+      last = await ask('/position', undefined, 'GET', isUsing());
+      try {
+        follow(last!);
+      } finally {
+        await look();
+      }
       lost = 0;
       report(true);
-    } catch {
+    } catch (error) {
+      if (!isStrictReady() && !isMissingTold) log(`⚠️ ${(error as Error).message}, only Stop and Release work`);
+      isMissingTold = !isStrictReady();
       // A real robot sometimes takes seconds for one answer, so a single lost one means nothing.
       if (++lost > 1 || !isUp) {
         hasLimits = false;
@@ -228,9 +265,8 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
 
   async function run(payload: any, issued: number) {
     try {
-      if (!isStrictReady()) await initStrict();
       if (issued !== issuedStops) return;
-      const isRelease = payload.command === 'release';
+      const isRelease = payload?.command === 'release';
       const motion = isRelease ? undefined : await toMotion(payload);
       const answer = await change(isRelease ? '/release' : '/move', motion, issued);
       if (!answer) return;
@@ -245,9 +281,7 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
 
   /** Repeats until the robot answers. A refused stop is tried with the next way: /stop only exists in newer robots. */
   async function stop(issued: number) {
-    if (!isStrictReady()) await initStrict();
-    const stopMotions = callStrict<Motion[]>({ op: 'stops', position: last });
-    const ways: [string, Motion?][] = stopMotions.map((motion) => ['/move', motion]);
+    const ways: [string, Motion?][] = stops(last).map((motion) => ['/move', motion]);
     ways.splice(hasStop === false ? ways.length : 0, 0, ['/stop']);
     for (const end = Date.now() + STOP_MS; Date.now() < end && issued === issuedStops;) {
       const [path, motion] = ways[0];
@@ -271,7 +305,7 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
     /** A stop is also tried when the robot seems lost. */
     takes: (payload: any) => isUp || isStop(payload),
     send(payload: any) {
-      if (payload.command === 'get_status') {
+      if (payload?.command === 'get_status') {
         ask('/status').then((status) => log(`📥 ${JSON.stringify(status)}`), (error) => log(`⚠️ ${error.message}`));
       } else if (isStop(payload)) {
         // Waiting commands are dropped. One already on its way could arrive after the stop, so stop again behind it.

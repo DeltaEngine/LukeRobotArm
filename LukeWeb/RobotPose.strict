@@ -37,45 +37,67 @@ JointKey(motor Text) Text
 	""
 ReadNumber(item Json, field Text, fallback Number) Number
 	Sample.ReadNumber(Json("{\"a\":5}"), "a", 0) is 5
-	Sample.ReadNumber(Json(EmptyJson), "a", 0) is 0
-	raw = item(field).text.Trim
-	raw is "" or raw is NullText or raw.StartsWith("\"") then fallback else raw to Number
+	Sample.ReadNumber(Json(EmptyJson), "a", 7) is 7
+	Sample.ReadNumber(Json("{\"a\":null}"), "a", 7) is 7 and Sample.ReadNumber(Json("{\"a\":\"5\"}"), "a", 7) is 7
+	Sample.ReadNumber(Json("{\"a\":true}"), "a", 7) is 7 and Sample.ReadNumber(Json("{\"a\":[5]}"), "a", 7) is 7
+	number = item(field).text.Trim to Number
+	number is Error then fallback else number
 MotorAngles Dictionary(Text, Number)
-	Sample.MotorAngles.Length is 2
+	Sample.MotorAngles.Length is 2 and Sample.MotorAngles("j1") is 20 and Sample.MotorAngles("j3") is 5
+	RobotPose(Json("{\"motors\":[{\"name\":\"Base\"},{\"name\":\"Arm\",\"angle\":\"5\"}]}")).MotorAngles.Length is 0
+	RobotPose(Json("{\"motors\":[{\"name\":\"Wrist yaw\",\"angle\":-1}]}")).MotorAngles("j5") is -1
 	mutable found = Dictionary(Text, Number)
 	for position(MotorsKey).Elements
 		key = JointKey(value(NameKey) to Text)
-		raw = value("angle").text.Trim
-		if key is not "" and raw is not "" and raw is not NullText
-			found(key) = raw to Number
+		angle = value("angle").text.Trim to Number
+		if key is not "" and angle is not Error
+			found(key) = angle
 	found
+NamedJoints Texts
+	Sample.NamedJoints is ("j1", "j3")
+	RobotPose(Json("{\"motors\":[{\"name\":\"Arm\"},{\"name\":\"Wrist roll\"}]}")).NamedJoints is ("j2", "j3")
+	RobotPose(Json("{\"motors\":[{\"name\":\"Wrist roll\"},{\"name\":\"Hand rotation\"}]}")).NamedJoints.Length is 1
+	mutable joints = List(Text)
+	for position(MotorsKey).Elements
+		key = JointKey(value(NameKey) to Text)
+		if key is not "" and key is not in joints
+			joints = joints + key
+	joints
 GripPercent Number
 	Sample.GripPercent is 40
-	RobotPose(Json(EmptyJson)).GripPercent is Number.NotFound
+	RobotPose(Json(EmptyJson)).GripPercent is Error
+	RobotPose(Json("{\"motors\":[{\"name\":\"Gripper\",\"percent\":-1}]}")).GripPercent is -1
+	RobotPose(Json("{\"motors\":[{\"name\":\"Gripper\"},{\"name\":\"Gripper\",\"percent\":1}]}")).GripPercent is Error
+	Gripper(PercentKey).text.Trim to Number
+Gripper Json
+	Sample.Gripper.text is "{\"name\":\"Gripper\",\"percent\":40}"
+	RobotPose(Json(EmptyJson)).Gripper.text is EmptyJson
 	for position(MotorsKey).Elements
 		if (value(NameKey) to Text) is "Gripper"
-			return ReadNumber(value, PercentKey, Number.NotFound)
-	Number.NotFound
+			return value
+	Json(EmptyJson)
 Drawn JsonWriter
 	Sample.Drawn.text is "[20,0,185,5,0,0,40]"
 	RobotPose(Json(EmptyJson)).Drawn.text is "[0,0,0,0,0,0,0]"
 	column = ReadNumber(position, ColumnKey, 0)
 	angles = MotorAngles
-	grip = GripPercent
 	mutable list = JsonWriter.Array
 	for PoseKeys
 		key = value
 		list = list.With(key is "p" then column else (key is in angles then angles(key) else 0))
-	list.With(grip is Number.NotFound then 0 else grip)
+	list.With(ReadNumber(Gripper, PercentKey, 0))
 Stops(hasPosition Boolean) JsonWriter
 	Sample.Stops(true).text.StartsWith("[{\"mode\":\"replace\",\"description\":\"Stop\"")
-	Sample.Stops(false).text.IndexOf("\"j3\":0") > 0
+	Sample.Stops(true).text.IndexOf("[{\"type\":\"joints\",\"j3\":5}]},") > 0
+	Sample.Stops(true).text.EndsWith("\"commands\":[{\"type\":\"grip\",\"percent\":40}]}]")
+	Sample.Stops(false).text.EndsWith("\"commands\":[{\"type\":\"joints\",\"j3\":0}]}]")
+	RobotPose(Json("{\"motors\":[{\"name\":\"Wrist yaw\",\"angle\":-1}]}")).Stops(true).text.EndsWith("\"j5\":-1}]}]")
 	angles = hasPosition then MotorAngles else Dictionary(Text, Number)
 	key = FirstHandKey(angles)
-	grip = hasPosition then GripPercent else Number.NotFound
 	hand = JsonWriter.Object.With(TypeKey, JointsType).With(key, key is in angles then angles(key) else 0)
 	list = JsonWriter.Array.With(StopCommand(hand))
-	grip is Number.NotFound then list else list.With(StopCommand(GripStop(grip)))
+	grip = GripPercent
+	grip is Error or hasPosition is false then list else list.With(StopCommand(GripStop(grip)))
 GripStop(percent Number) JsonWriter
 	Sample.GripStop(40).text is "{\"type\":\"grip\",\"percent\":40}"
 	JsonWriter.Object.With(TypeKey, GripType).With(PercentKey, percent)
@@ -91,9 +113,13 @@ StopCommand(command JsonWriter) JsonWriter
 	JsonWriter.Object.With(ModeKey, ReplaceMode).With(DescKey, "Stop").With(CmdsKey, JsonWriter.Array.With(command))
 Home(travel Number) JsonWriter
 	Sample.Home(420).text.StartsWith("{\"mode\":\"replace\",\"description\":\"Home\"")
+	Sample.Home(420).text.IndexOf("[{\"type\":\"joints\",\"p\":210,\"j1\":0,\"j3\":0},{\"type\":\"grip\"") > 0
+	RobotPose(Json(EmptyJson)).Home(420) is Error("NoMotors")
+	if position(MotorsKey).text.Trim.StartsWith("[") is false
+		return Error("NoMotors")
 	mutable pose = JsonWriter.Object.With(TypeKey, JointsType).With("p", travel / 2)
-	for MotorAngles
-		pose = pose.With(value.Key, 0)
+	for NamedJoints
+		pose = pose.With(value, 0)
 	cmds = JsonWriter.Array.With(pose).With(JsonWriter.Object.With(TypeKey, GripType).With(PercentKey, 10))
 	JsonWriter.Object.With(ModeKey, ReplaceMode).With(DescKey, "Home").With(CmdsKey, cmds)
 Step(direction Text) JsonWriter

@@ -19,3 +19,5 @@ Only the robot firmware knows the arm lengths (`/parameters`). No arm lengths ar
 | `AssemblyScript` | verbatim assembly step prompt text lookup table |
 | `AssemblyAudio` | mic downsampling, PCM16 byte encoding, and linear audio resampling |
 | `LukeWeb` | JSON-line bridge (`Process.InputLine` / `logger.Log`) for the browser and parity tests |
+
+The page never asks this WASM for a stop: `lukerobotarm.com/src/robotHttp.ts` builds it in plain TypeScript, so that it works when the WASM is missing, late or broken. `npm run stop-check` in `lukerobotarm.com` runs the stop without the WASM and compares its `stops` and `isStop` with the ones here. An Error while answering one line is the answer `{"error":"<name>"}`, the next line is answered as usual.

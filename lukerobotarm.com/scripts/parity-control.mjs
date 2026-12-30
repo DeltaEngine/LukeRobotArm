@@ -1,4 +1,5 @@
-// 1,200+ side-by-side parity checks: old TS control/HTTP logic vs Strict LukeWeb WASM.
+// Side by side: the old TS control and HTTP logic against the Strict LukeWeb WASM, with the values a robot and a page
+// really send (1 to 4) and with missing, wrong and extreme ones (5). The stop itself is in stop-check.mjs.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -78,21 +79,12 @@ function oldInterpretPosition(position, hasToken, hasSeen) {
 }
 function oldInterpretStatus(status, refusal, hasToken, givenToken) {
   const clearToken = Boolean(givenToken && status.yours === false);
-  const hasStop = status.stopped !== undefined;
   const isReady = status.status === 'Ready';
   const needsRelease = Boolean(status.release_needed ?? status.stopped);
   const inUse = status.connected && !status.yours && !hasToken ? 'Somebody else controls the robot. You can watch and stop it.' : '';
   const lines = [...(status.errors ?? []), refusal || inUse].filter(Boolean);
   if (needsRelease && !lines.length) lines.push('Stopped. Look at the robot, then press Release.');
-  return { clearToken, hasStop, isReady, needsRelease, text: lines.join('\n') };
-}
-function oldParseRaw(raw) {
-  const cmd = raw.trim();
-  if (!cmd) return null;
-  if (cmd.startsWith('{')) {
-    try { return JSON.parse(cmd); } catch { return { command: cmd }; }
-  }
-  return { command: cmd };
+  return { clearToken, isReady, needsRelease, text: lines.join('\n') };
 }
 
 async function loadStrictWeb() {
@@ -219,7 +211,7 @@ for (let i = 0; i < 320; i++) {
   }
 }
 
-// 4. interpretStatus + parseRaw (300 cases)
+// 4. interpretStatus (300 cases)
 for (let i = 0; i < 300; i++) {
   const status = {
     status: i % 3 === 0 ? 'Initializing' : 'Ready',
@@ -233,8 +225,76 @@ for (let i = 0; i < 300; i++) {
   const hasToken = (i % 2) === 0;
   const givenToken = (i % 3) === 0;
   eq(call({ op: 'status', status, refusal, hasToken, givenToken }), oldInterpretStatus(status, refusal, hasToken, givenToken), `status ${i}`);
-  const raw = i % 4 === 0 ? '  ' : i % 4 === 1 ? 'home' : i % 4 === 2 ? `{"command":"grip","v":${i}}` : '{bad';
-  eq(call({ op: 'parseRaw', raw }), oldParseRaw(raw), `parseRaw ${i}`);
+}
+
+// 5. Edges. The old code threw on a missing value or built a command with NaN, null or nothing in a place: Strict
+// must refuse all of these. `true` behind a case: the old code guessed (a text as a number, 1 as "open", any value
+// as a sequence), Strict refuses on purpose. Everything else must be the same, also the digits of each number.
+const REFUSAL = { ok: false, error: 'The HTTP API has no such command' };
+const isSound = (value) => (typeof value === 'number' ? Number.isFinite(value)
+  : value !== undefined && value !== null && (typeof value !== 'object' || Object.values(value).every(isSound)));
+function oldOrRefusal(payload, position, parameters) {
+  try {
+    const built = oldToMotion(payload, position, parameters);
+    return built.motion === payload || (built.ok && isSound(built.motion)) ? built : REFUSAL;
+  } catch { return REFUSAL; }
+}
+const at = { column_height_mm: 185.5, cartesian_mm: { x: 300.25, y: -60, z: 0.1 }, motors: [{ name: 'Base', angle: -1 }, { name: 'Wrist yaw', angle: 0.30000000000000004 }, { name: 'Gripper', percent: 0 }] };
+const travel = { movableZDistance: 420 };
+const joints = (changed) => ({ command: 'set_joints', joints: { j1: 1, j2: 2, j3: 3, j4: 4, j5: 5, ...changed } });
+const edges = [
+  [joints({})], [joints({ j1: -0, j2: 0.1 + 0.2, j3: 100, j4: -179.999999, j5: 1e-7 })], [joints({ j1: 1e21, j2: -1e21, j3: 2 ** 53, j4: 5e-324 })],
+  [joints({ extra: 1 })], [joints({ j3: 33.3 }), at, { movableZDistance: 0 }], [joints({}), at, { movableZDistance: -420.5 }], [joints({}), at, { movableZDistance: 1e308 }],
+  [joints({ j1: undefined })], [joints({ j1: null })], [joints({ j5: null })], [joints({ j3: NaN })], [joints({ j4: Infinity })], [{ command: 'set_joints' }],
+  [{ command: 'set_joints', joints: null }], [{ command: 'set_joints', joints: [1, 2, 3, 4, 5] }], [joints({}), at, {}], [joints({}), at, { movableZDistance: null }, true],
+  [joints({ j1: '1' }), at, travel, true], [joints({ j3: '50' }), at, travel, true], [joints({ j2: true }), at, travel, true], [joints({ j4: [4] }), at, travel, true],
+  [joints({}), at, { movableZDistance: '420' }, true], [joints({ j3: '' }), at, travel, true],
+  [{ command: 'home' }], [{ command: 'reset' }], [{ command: 'home' }, { ...at, motors: [] }], [{ command: 'home' }, {}], [{ command: 'home' }, { motors: null }],
+  [{ command: 'home' }, at, {}], [{ command: 'home' }, at, { movableZDistance: null }, true], [{ command: 'home' }, at, { movableZDistance: '420' }, true],
+  [{ command: 'home' }, { motors: [{ name: 'Base' }, { name: 'Arm', angle: null }, { name: 'Gripper', percent: 5 }] }],
+  [{ command: 'gripper', open: true }], [{ command: 'gripper', open: false }], [{ command: 'gripper' }, at, travel, true], [{ command: 'gripper', open: null }, at, travel, true],
+  [{ command: 'gripper', open: 1 }, at, travel, true], [{ command: 'gripper', open: 0 }, at, travel, true], [{ command: 'gripper', open: 'false' }, at, travel, true],
+  [{ command: 'gripper', open: 'true' }, at, travel, true], [{ command: 'gripper', open: {} }, at, travel, true],
+  ...['forward', 'back', 'left', 'right', 'up', 'down', 'UP', ' up', '', 'sideways', 'constructor', '__proto__', 'toString'].map((direction) => [{ command: 'move', direction }]),
+  [{ command: 'move' }], [{ command: 'move', direction: null }], [{ command: 'move', direction: 7 }], [{ command: 'move', direction: ['up'] }, at, travel, true],
+  [{ command: 'move', direction: 'up' }, {}], [{ command: 'move', direction: 'up' }, { cartesian_mm: null }], [{ command: 'move', direction: 'up' }, { cartesian_mm: { x: 1, y: 2 } }],
+  [{ command: 'move', direction: 'up' }, { cartesian_mm: { x: 1, y: null, z: 3 } }, travel, true], [{ command: 'move', direction: 'up' }, { cartesian_mm: { x: '1', y: 2, z: 3 } }, travel, true],
+  [{ command: 'move', direction: 'down' }, { cartesian_mm: { x: -0.1, y: 1e21, z: 29.999999999999996 } }],
+  [{ command: 'play' }], [{ command: 'play', sequence: null }], [{ command: 'play', sequence: 0 }], [{ command: 'play', sequence: '' }], [{ command: 'play', sequence: false }],
+  [{ command: 'play', sequence: [] }], [{ command: 'play', sequence: {} }], [{ command: 'play', sequence: [{ type: 'grip', percent: 1 }, { type: 'move', x: 1.5, y: -2, z: 0 }] }],
+  [{ command: 'play', sequence: { mode: 'wait', description: 'Grüße "🤖" \\ \u2028 \n', commands: [] } }], [{ command: 'play', sequence: 'abc' }, at, travel, true],
+  [{ command: 'play', sequence: 7 }, at, travel, true], [{ command: 'play', sequence: true }, at, travel, true], [{ command: 'play', sequence: '[1]' }, at, travel, true],
+  [{ commands: [] }], [{ commands: [{ type: 'grip', percent: null }], description: 'Ünïcödé "quoted" \\ 🤖' }], [{ mode: 'replace' }], [{ mode: 'wait', command: 'home' }],
+  [{ commands: null, command: 'gripper', open: true }], [{ commands: 0, mode: '', command: 'home' }], [{ commands: false, command: 'play', sequence: [1] }], [{ commands: '', mode: null }],
+  [{}], [{ command: null }], [{ command: '' }], [{ command: 'HOME' }], [{ command: ' home' }], [{ command: 7 }], [{ command: ['home'] }], [{ command: 'release' }], [{ command: 'get_status' }], [{ voice: 'stop' }],
+];
+for (const [payload, position = at, parameters = travel, isRefusedOnPurpose] of edges) {
+  const expected = isRefusedOnPurpose ? REFUSAL : oldOrRefusal(payload, position, parameters);
+  const label = `edge ${JSON.stringify({ payload, position, parameters })}`;
+  if (isRefusedOnPurpose) assert.ok(oldOrRefusal(payload, position, parameters).ok, `the old code refused as well, no ${label}`);
+  eq(call({ op: 'toMotion', payload, position, parameters }), JSON.parse(JSON.stringify(expected)), label);
+}
+// What the robot may leave out or send as null. Other kinds than the API names (1 for true, a text for a list) are not compared.
+const statuses = [{}, { status: null }, { status: 'ready' }, { stopped: null }, { stopped: true, release_needed: null }, { stopped: false, release_needed: true },
+  { stopped: true, release_needed: false }, { release_needed: true }, { connected: true }, { connected: true, yours: null }, { connected: null, yours: false },
+  { errors: null }, { errors: [] }, { errors: [''] }, { errors: ['Zeile "eins"', 'Ünïcödé 🤖 \\'] }, { status: 'Ready', stopped: true, errors: ['E'] }];
+for (const status of statuses) {
+  for (const [refusal, hasToken, givenToken] of [['', false, false], ['', true, true], ['Nein "so" nicht', false, true], ['R', true, false]]) {
+    eq(call({ op: 'status', status, refusal, hasToken, givenToken }), oldInterpretStatus(status, refusal, hasToken, givenToken), `status ${JSON.stringify(status)}`);
+  }
+}
+const moving = [{}, { current_motion: null }, { current_motion: {} }, { current_motion: { description: 'Run' } }, { pending_motions: null }, { pending_motions: [] }, { pending_motions: [{}] }];
+const turned = [[], [{ name: 'Base' }], [{ name: 'Base', angle: null }], [{ name: 'Base', angle: -1 }, { name: 'Gripper', percent: -1 }], [{ name: 'Unknown', angle: 5 }],
+  [{ name: 'Wrist roll', angle: 1 }, { name: 'Hand rotation', angle: 2 }], [{ name: 'Gripper' }, { name: 'Gripper', percent: 7 }], [{ name: 'Arm', angle: 0.1 + 0.2 }, { name: 'Gripper', percent: 100 }]];
+for (const motion of moving) {
+  for (const motors of turned) {
+    const position = { column_height_mm: 0.5, motors, ...motion };
+    eq(call({ op: 'position', position, hasToken: true, hasSeen: true }), oldInterpretPosition(position, true, true), `pos ${JSON.stringify(position)}`);
+  }
+}
+for (const parameters of [null, {}, { jointLimits: null }, { jointLimits: {} }, { jointLimits: [] }, { jointLimits: { j1: null, j2: { min: -1.5, max: 1e3 } } },
+  { jointLimits: { j3: { min: -90, max: 80, unit: 'Grad "°"' }, j4: { min: 0, max: 1 }, j9: {} } }]) {
+  eq(call({ op: 'limits', parameters }), oldReadLimits(parameters), `limits ${JSON.stringify(parameters)}`);
 }
 
 console.log(`control parity ok (${count} comparisons)`);

@@ -56,12 +56,13 @@ export function priceOf(state: PriceState, prices: Prices = catalog().prices): P
 export function loadCatalog(): Promise<Catalog> {
   if (!pending) {
     pending = (async () => {
+      // Both at once: the prices do not wait for the WASM to arrive, only for it to check them.
+      const asked = fetch('/api/catalog', { signal: AbortSignal.timeout(1200) }).then((res) => (res.ok ? res.json() : null), () => null);
       await initStrict();
       current ??= callStrict<Catalog>({ op: 'catalogSeed' });
       try {
-        const res = await fetch('/api/catalog', { signal: AbortSignal.timeout(1200) });
-        if (!res.ok) return current;
-        const body = (await res.json()) as { catalog?: unknown };
+        const body = (await asked) as { catalog?: unknown } | null;
+        if (!body) return current;
         const next = callStrict<Catalog | null>({ op: 'normalizeCatalog', raw: body.catalog ?? null });
         if (next) current = next;
       } catch {

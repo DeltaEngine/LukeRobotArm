@@ -22,7 +22,12 @@ constant FromRateKey = "fromRate"
 constant ToRateKey = "toRate"
 Handle(line Text) Text
 	LukeWeb.Handle("{\"op\":\"isStop\",\"payload\":{\"command\":\"stop\"}}") is TrueText
-	LukeWeb.Handle("{\"op\":\"parseRaw\",\"raw\":\"home\"}") is "{\"command\":\"home\"}"
+	LukeWeb.Handle("{\"op\":\"isStop\",\"payload\":{\"command\":\"home\"}}") is FalseText
+	LukeWeb.Handle("{\"op\":\"limits\",\"parameters\":{\"jointLimits\":{}}}") is "{}"
+	LukeWeb.Handle("{\"op\":\"stops\",\"position\":null}").StartsWith("[{\"mode\":\"replace\"")
+	LukeWeb.Handle("{\"op\":\"toMotion\",\"payload\":{\"command\":\"gripper\",\"open\":true}}").StartsWith("{\"ok\":true")
+	LukeWeb.Handle("{\"op\":\"status\",\"status\":{\"status\":\"Ready\"}}").IndexOf("\"isReady\":true") > 0
+	LukeWeb.Handle("{\"op\":\"isLukeHost\",\"host\":\"Luke-A1B2C3.local\"}") is TrueText
 	json = Json(line)
 	op = json("op") to Text
 	if op is PosKey or op is "stops"
@@ -43,10 +48,8 @@ HandleStatus(json Json) Text
 		json("givenToken").IsTrue
 	)
 HandleOther(op Text, json Json) Text
-	LukeWeb.HandleOther("parseRaw", Json("{\"raw\":\"home\"}")) is "{\"command\":\"home\"}"
 	LukeWeb.HandleOther("isLukeHost", Json("{\"host\":\"Luke-A1B2C3.local\"}")) is TrueText
-	if op is "parseRaw"
-		return RobotControl.ParseRaw(json(RawKey) to Text)
+	LukeWeb.HandleOther("isLukeHost", Json("{\"host\":\"example.com\"}")) is FalseText
 	if op is "isLukeHost"
 		return Discovery.IsLukeHost(json(HostKey) to Text) then TrueText else FalseText
 	if op is "discoveryHosts"
@@ -119,8 +122,15 @@ HandlePose(op Text, json Json) Text
 		return RobotPose(pos).Report(json(TokenKey).IsTrue, json("hasSeen").IsTrue)
 	hasPos = pos.text.Trim is not "" and pos.text.Trim is not "null"
 	RobotPose(pos).Stops(hasPos).text
+Answer(line Text) Text
+	LukeWeb.Answer("{\"op\":\"isStop\",\"payload\":{\"command\":\"stop\"}}") is TrueText
+	LukeWeb.Answer("{\"op\":\"priceOf\",\"state\":{\"model\":\"none\"},\"prices\":{}}").StartsWith("{\"error\":\"")
+	LukeWeb.Answer("{\"op\":\"money\",\"amount\":\"many\"}").StartsWith("{\"error\":\"InvalidNumber")
+	LukeWeb.Answer("no json") is "{\"error\":\"\"}"
+	answer = Handle(line)
+	answer is Error then JsonWriter.Object.With(ErrorKey, answer.Name).text else answer
 Run slow
 	mutable line = Process.InputLine
 	for as long as line is not ""
-		logger.Log(Handle(line))
+		logger.Log(Answer(line))
 		line = Process.InputLine
