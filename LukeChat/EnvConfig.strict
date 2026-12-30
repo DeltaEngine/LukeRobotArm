@@ -1,0 +1,82 @@
+has envValues Dictionary(Text, Text)
+constant DefaultPort = 8787
+constant MaxPort = 65535
+constant BomCode = 65279
+constant GeminiKeyEnv = "GEMINI_API_KEY"
+constant GoogleKeyEnv = "GOOGLE_API_KEY"
+constant PortEnv = "LUKE_CHAT_PORT"
+constant DebugEnv = "LUKE_DEBUG"
+constant ReleaseEnv = "LUKE_RELEASE"
+constant NodeEnv = "NODE_ENV"
+constant PromptFileEnv = "LUKE_CHAT_PROMPT_FILE"
+constant PromptPathLocal = "lukerobotarm.com/src/assembly/luke-assembly-prompt.ts"
+constant PromptPathParent = "../lukerobotarm.com/src/assembly/luke-assembly-prompt.ts"
+constant Empty = EnvConfig(Dictionary(Text, Text))
+Load EnvConfig slow
+	EnvConfig.Load.Port >= 0
+	first = ReadEnvFile("lukerobotarm.com/.env", Dictionary(Text, Text))
+	EnvConfig(ReadEnvFile("../lukerobotarm.com/.env", ReadEnvFile(".env", first)))
+ReadEnvFile(path Text, current Dictionary(Text, Text)) Dictionary(Text, Text) slow
+	EnvConfig.Empty.ReadEnvFile("Missing/never.env", Dictionary(Text, Text)).Length is 0
+	if File(path).Exists is false
+		return current
+	mutable out = current
+	for ParseLines(File(path).ReadText)
+		if (value.Key is in out) is false and Process.Variable(value.Key) is ""
+			out = out.set(value.Key, value.Value)
+	out
+ParseLines(raw Text) Dictionary(Text, Text)
+	EnvConfig.Empty.ParseLines("A=\"1\"\n# c\nexport B='2'").Length is 2
+	clean = raw.Length > 0 and raw.characters(0).number is BomCode then raw.Substring(1) else raw
+	mutable out = Dictionary(Text, Text)
+	for clean.Split("\n")
+		out = AddEnvLine(out, value.Replace("\r", "").Trim)
+	out
+AddEnvLine(out Dictionary(Text, Text), line Text) Dictionary(Text, Text)
+	EnvConfig.Empty.AddEnvLine(Dictionary(Text, Text), "A=1")("A") is "1"
+	if line is "" or line.StartsWith("#")
+		return out
+	body = line.StartsWith("export ") then line.Substring(7).Trim else line
+	eq = body.IndexOf("=")
+	if eq < 1
+		return out
+	key = body.Substring(0, eq).Trim
+	val = UnwrapQuotes(body.Substring(eq + 1).Trim)
+	key is "" then out else out.set(key, val)
+UnwrapQuotes(val Text) Text
+	EnvConfig.Empty.UnwrapQuotes("\"hi\"") is "hi"
+	EnvConfig.Empty.UnwrapQuotes("'hi'") is "hi"
+	if val.Length < 2
+		return val
+	hasDouble = val.StartsWith("\"") and val.EndsWith("\"")
+	hasSingle = val.StartsWith("'") and val.EndsWith("'")
+	hasDouble or hasSingle then val.Substring(1, val.Length - 2) else val
+Get(name Text) Text
+	EnvConfig.Empty.Get("NeverSetVar123") is ""
+	direct = Process.Variable(name)
+	direct is not "" then direct else (name is in envValues then envValues(name) else "")
+ApiKey Text
+	EnvConfig.Empty.ApiKey.Length >= 0
+	key = Get(GeminiKeyEnv)
+	key is not "" then key else Get(GoogleKeyEnv)
+Port Number
+	EnvConfig.Empty.Port > 0
+	portText = Get(PortEnv)
+	if portText is ""
+		return DefaultPort
+	parsed = portText to Number
+	parsed is Error or parsed <= 0 or parsed > MaxPort then DefaultPort else parsed
+IsDebug Boolean
+	EnvConfig.Empty.IsDebug or true
+	Get(DebugEnv) is "1" then true else Get(NodeEnv) is not "production" and Get(ReleaseEnv) is not "1"
+LoadPrompt Text slow
+	EnvConfig.Empty.LoadPrompt.Length >= 0
+	fromEnv = Get(PromptFileEnv)
+	hasEnvFile = fromEnv is not "" and File(fromEnv).Exists
+	path = hasEnvFile then fromEnv else (File(PromptPathLocal).Exists then PromptPathLocal else PromptPathParent)
+	File(path).Exists then SlicePrompt(File(path).ReadText) else ""
+SlicePrompt(src Text) Text
+	EnvConfig.Empty.SlicePrompt("x=`hello {{lang}}`;").IndexOf("hello") is 0
+	start = src.IndexOf("`") + 1
+	end = src.LastIndexOf("`")
+	start >= 1 and end > start then src.Substring(start, end - start) else ""

@@ -1,0 +1,4 @@
+has nextState LukeChat
+has status Number
+has body Text
+has noStore = false

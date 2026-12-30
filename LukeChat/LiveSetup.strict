@@ -1,0 +1,135 @@
+has basePrompt Text
+constant ModelPath = "models/gemini-3.1-flash-live-preview"
+constant DefaultLang = "en-US"
+constant ShortLang = "en"
+constant LangLimit = 16
+constant MaxResumeLen = 1024
+constant ZeroCode = 48
+constant NineCode = 57
+constant UpperA = 65
+constant UpperZ = 90
+constant LowerA = 97
+constant LowerZ = 122
+constant Two = 2
+constant Three = 3
+constant Eight = 8
+constant PadMs = 300
+constant ClipErrorLen = 400
+constant EnDash = Character(8211)
+constant TypeKey = "type"
+constant SectionKey = "section"
+constant DescKey = "description"
+constant ToolName = "show_section"
+constant ToolDescPrefix = "Show the assembly step on the page. overview = intro video (Assembly00). 1"
+constant ToolDescMid = EnDash + "12 = physical assembly steps (Assembly01" + EnDash + "12). 13 = power on 24V (Assembly13). "
+constant ToolDescription = ToolDescPrefix + ToolDescMid + "14 = Wi-Fi setup screens."
+constant SectionList = "overview, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, or poweron"
+constant HealthMethod = "POST /api/luke-session  with JSON { userId, lang }"
+constant KeyHint = "Open the Assembly page, or POST JSON. A GET in the browser is only this health check."
+constant MissingHintA = "GEMINI_API_KEY is empty. Set it on the Node process or in .env next to package.json, "
+constant MissingHint = MissingHintA + "then restart node --listen."
+constant KeyMissingMsgA = "Ask Luke is not configured " + Character(8212)
+constant KeyMissingMsgB = " set GEMINI_API_KEY on the Node process (Windows env for that account, "
+constant KeyMissingError = KeyMissingMsgA + KeyMissingMsgB + "or .env next to package.json) and restart node --listen"
+constant FailPrefix = "Luke could not start ("
+PromptFor(lang Text) Text
+	LiveSetup("Hi {{lang}}!").PromptFor("de-DE") is "Hi de-DE!"
+	LiveSetup("Hi {{lang}}!").PromptFor("") is "Hi en!"
+	raw = lang is "" then ShortLang else lang
+	basePrompt.Replace("{{lang}}", raw.Length > LangLimit then raw.Substring(0, LangLimit) else raw)
+IsBcp47(lang Text) Boolean
+	LiveSetup("").IsBcp47("de-DE")
+	LiveSetup("").IsBcp47("x\"; bad") is false
+	LiveSetup("").IsBcp47("zh-Hans-CN")
+	parts = lang.Split("-")
+	if parts.Length < 1 or parts.Length > Three or IsLettersLen(parts(0), Two, Three) is false
+		return false
+	for Range(1, parts.Length)
+		if IsAlnumLen(parts(value), Two, Eight) is false
+			return false
+	true
+IsLettersLen(part Text, minLen Number, maxLen Number) Boolean
+	LiveSetup("").IsLettersLen("de", Two, Three)
+	if part.Length < minLen or part.Length > maxLen
+		return false
+	for part.characters
+		if IsAsciiLetter(value) is false
+			return false
+	true
+IsAlnumLen(part Text, minLen Number, maxLen Number) Boolean
+	LiveSetup("").IsAlnumLen("419", Two, Eight)
+	if part.Length < minLen or part.Length > maxLen
+		return false
+	for part.characters
+		if IsAsciiLetter(value) is false and IsDigit(value) is false
+			return false
+	true
+IsAsciiLetter(ch Character) Boolean
+	LiveSetup("").IsAsciiLetter("Z")
+	code = ch.number
+	code >= UpperA and code <= UpperZ or code >= LowerA and code <= LowerZ
+IsDigit(ch Character) Boolean
+	LiveSetup("").IsDigit("9")
+	code = ch.number
+	code >= ZeroCode and code <= NineCode
+IsResumeHandle(resume Text) Boolean
+	LiveSetup("").IsResumeHandle("abc-123_XYZ==")
+	LiveSetup("").IsResumeHandle("bad space") is false
+	if resume.Length < 1 or resume.Length > MaxResumeLen
+		return false
+	for resume.characters
+		if IsAsciiLetter(value) is false and IsDigit(value) is false and value to Text is in "_-.~+/=" is false
+			return false
+	true
+SetupWriter(lang Text, maxOutputTokens Number, resumeHandle Text) JsonWriter
+	Json(LiveSetup("t={{lang}}").SetupWriter("x!", 1024, "").text)("model") to Text is ModelPath
+	part = JsonWriter.Object.With("text", PromptFor(IsBcp47(lang) then lang else DefaultLang))
+	instr = JsonWriter.Object.With("parts", JsonWriter.Array.With(part))
+	resump = IsResumeHandle(resumeHandle) then JsonWriter.Object.With("handle", resumeHandle) else JsonWriter.Object
+	comp = JsonWriter.Object.With("slidingWindow", JsonWriter.Object)
+	head = JsonWriter.Object.With("model", ModelPath).With("generationConfig", GenConfigWriter(maxOutputTokens))
+	mid = head.With("systemInstruction", instr).With("inputAudioTranscription", JsonWriter.Object)
+	tail = mid.With("outputAudioTranscription", JsonWriter.Object).With("sessionResumption", resump)
+	tail.With("contextWindowCompression", comp).With("realtimeInputConfig", RuntimeConfigWriter).With("tools", ToolsWriter)
+GenConfigWriter(maxOutputTokens Number) JsonWriter
+	LiveSetup("").GenConfigWriter(1024).text.IndexOf("Charon") > 0
+	prebuilt = JsonWriter.Object.With("prebuiltVoiceConfig", JsonWriter.Object.With("voiceName", "Charon"))
+	modalities = JsonWriter.Array.With("AUDIO")
+	base = JsonWriter.Object.With("responseModalities", modalities).With("maxOutputTokens", maxOutputTokens)
+	base.With("speechConfig", JsonWriter.Object.With("voiceConfig", prebuilt))
+RuntimeConfigWriter JsonWriter
+	LiveSetup("").RuntimeConfigWriter.text.IndexOf("START_SENSITIVITY_LOW") > 0
+	vad = JsonWriter.Object.With("startOfSpeechSensitivity", "START_SENSITIVITY_LOW").With("prefixPaddingMs", PadMs)
+	JsonWriter.Object.With("automaticActivityDetection", vad)
+ToolsWriter JsonWriter
+	LiveSetup("").ToolsWriter.text.IndexOf(ToolName) > 0
+	props = JsonWriter.Object.With(SectionKey, JsonWriter.Object.With(TypeKey, "STRING").With(DescKey, SectionList))
+	req = JsonWriter.Array.With(SectionKey)
+	schema = JsonWriter.Object.With(TypeKey, "OBJECT").With("properties", props).With("required", req)
+	decl = JsonWriter.Object.With("name", ToolName).With(DescKey, ToolDescription).With("parameters", schema)
+	JsonWriter.Array.With(JsonWriter.Object.With("functionDeclarations", JsonWriter.Array.With(decl)))
+HealthWriter(hasKey Boolean, debug Boolean) JsonWriter
+	Json(LiveSetup("").HealthWriter(true, false).text)("hasKey").IsTrue
+	hint = hasKey then KeyHint else MissingHint
+	base = JsonWriter.Object.With(SessionLimits.OkKey, true).With("hasKey", hasKey).With("debug", debug)
+	base.With("method", HealthMethod).With("hint", hint)
+FailMessage(debug Boolean, status Number, detail Text) Text
+	LiveSetup("").FailMessage(false, 0, "") is "Luke could not start (no response from Gemini)"
+	LiveSetup("").FailMessage(true, 502, "bad") is "Luke could not start (502): bad"
+	collapsed = CollapseWhitespace(detail)
+	clip = collapsed.Length > ClipErrorLen then collapsed.Substring(0, ClipErrorLen) else collapsed
+	if debug and clip is not ""
+		return FailPrefix + status + "): " + clip
+	status is 0 then FailPrefix + "no response from Gemini)" else FailPrefix + "Gemini HTTP " + status + ")"
+CollapseWhitespace(raw Text) Text
+	LiveSetup("").CollapseWhitespace("a\r\n  b") is "a b"
+	mutable out = ""
+	mutable inSpace = false
+	for raw.characters
+		ws = value is " " or value is "\t" or value is "\n" or value is "\r"
+		if ws and inSpace is false
+			out = out + " "
+		if ws is false
+			out = out + value
+		inSpace = ws
+	out

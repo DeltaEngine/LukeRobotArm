@@ -1,0 +1,147 @@
+has Method Text
+has Path Text
+has queryText Text
+has headersRaw Text
+has body Text
+constant LineBreak = "\r\n"
+constant HeaderSep = "\r\n\r\n"
+constant MaxHeaderScan = 65536
+constant BomChar = 65279
+constant ZeroAscii = 48
+constant NineAscii = 57
+constant UpperAAscii = 65
+constant UpperFAscii = 70
+constant LowerAAscii = 97
+constant LowerFAscii = 102
+constant AlphaOffsetUpper = 55
+constant AlphaOffsetLower = 87
+constant CorsHeaders = "Content-Type, X-Luke-User, X-Luke-Lang"
+constant UserIdKey = "userId"
+constant LangKey = "lang"
+constant ResumeKey = "resume"
+constant CatalogPath = "/api/catalog"
+constant HexChars = "0123456789ABCDEF"
+constant Empty = ChatHttp("", "", "", "", "")
+Parse(raw Text) ChatHttp
+	ChatHttp.Parse("GET /api/catalog?x=1 HTTP/1.1\r\nHost: a\r\n\r\n").Path is CatalogPath
+	words = raw.Split(LineBreak).First.Split(" ")
+	if words.Length < 3
+		return Empty
+	headEnd = raw.IndexOf(HeaderSep)
+	headBlock = headEnd < 0 then raw else raw.Substring(0, headEnd)
+	rawBody = headEnd < 0 then "" else raw.Substring(headEnd + HeaderSep.Length)
+	url = words(1)
+	qIdx = url.IndexOf("?")
+	cleanPath = qIdx < 0 then url else url.Substring(0, qIdx)
+	queryPart = qIdx < 0 then "" else url.Substring(qIdx + 1)
+	ChatHttp(words(0).Upper, cleanPath, queryPart, headBlock, StripBom(rawBody).Trim)
+StripBom(raw Text) Text
+	ChatHttp.Empty.StripBom(Character(BomChar) + "hi") is "hi"
+	raw.Length > 0 and raw.characters(0).number is BomChar then raw.Substring(1) else raw
+IsComplete(raw Text) Boolean
+	ChatHttp.IsComplete("GET / HTTP/1.1\r\n\r\n")
+	ChatHttp.IsComplete("GET / HTTP/1.1\r\n") is false
+	ChatHttp.IsComplete("POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}")
+	headEnd = raw.IndexOf(HeaderSep)
+	if headEnd < 0
+		return raw.Length > MaxHeaderScan
+	lenText = ChatHttp.Parse(raw).Header("content-length")
+	if lenText is "" or IsDigits(lenText) is false
+		return true
+	raw.Substring(headEnd + HeaderSep.Length).Bytes.Length >= (lenText to Number)
+IsDigits(text Text) Boolean
+	ChatHttp.IsDigits("123")
+	ChatHttp.IsDigits("12a") is false
+	for text.characters
+		if LiveSetup("").IsDigit(value) is false
+			return false
+	true
+Header(name Text) Text
+	ChatHttp.Parse("GET / HTTP/1.1\r\nX-Luke-User: u1\r\n\r\n").Header("x-luke-user") is "u1"
+	target = name.Lower + ":"
+	for headersRaw.Split(LineBreak)
+		if value.Lower.StartsWith(target)
+			return value.Substring(target.Length).Trim
+	""
+QueryParam(name Text) Text
+	ChatHttp.Parse("GET /api/luke-session?userId=u%201&lang=de HTTP/1.1\r\n\r\n").QueryParam(UserIdKey) is "u 1"
+	if queryText is ""
+		return ""
+	for queryText.Split("&")
+		eq = value.IndexOf("=")
+		if eq > 0 and UrlDecode(value.Substring(0, eq)) is name
+			return UrlDecode(value.Substring(eq + 1))
+	""
+ClientIp(fallback Text) Text
+	ChatHttp.Parse("GET / HTTP/1.1\r\nX-Forwarded-For: 1.2.3.4, 5.6.7.8\r\n\r\n").ClientIp("9.9.9.9") is "1.2.3.4"
+	fwd = Header("x-forwarded-for")
+	if fwd is not ""
+		first = fwd.Split(",").First.Trim
+		if first is not ""
+			return first
+	fallback is "" then "unknown" else fallback
+FieldsJson Text
+	Json(ChatHttp.Parse("POST /x?userId=q1&lang=de HTTP/1.1\r\n\r\nnot-json").FieldsJson)(UserIdKey) to Text is "q1"
+	parsed = body.StartsWith("{") then Json(body) else Json("{}")
+	uid = PickField(parsed(UserIdKey) to Text, QueryParam(UserIdKey), Header("x-luke-user"))
+	langVal = PickField(parsed(LangKey) to Text, QueryParam(LangKey), Header("x-luke-lang"))
+	JsonWriter.Object.With(UserIdKey, uid).With(LangKey, langVal).With(ResumeKey, parsed(ResumeKey) to Text).text
+PickField(first Text, second Text, third Text) Text
+	Empty.PickField("", "b", "c") is "b"
+	(first is not "" then first else (second is not "" then second else third)).Trim
+IsLukeApi(url Text) Boolean
+	ChatHttp.IsLukeApi("/api/luke-session?a=1")
+	ChatHttp.IsLukeApi(CatalogPath) is false
+	part = url.Split("?").First
+	"/api/luke-session" is in part or "/api/luke-chat" is in part
+IsCatalogApi(url Text) Boolean
+	ChatHttp.IsCatalogApi("/api/catalog?x=1")
+	ChatHttp.IsCatalogApi("/api/luke-session") is false
+	part = url.Split("?").First
+	part is CatalogPath or part.EndsWith(CatalogPath)
+FormatReply(status Number, jsonBody Text, noStore Boolean) Text
+	ChatHttp.FormatReply(200, "{}", true).IndexOf("Cache-Control: no-store") > 0
+	ChatHttp.FormatReply(204, "", false).IndexOf("Content-Length: 0") > 0
+	base = "HTTP/1.1 " + status + " Status" + LineBreak + "Access-Control-Allow-Origin: *" + LineBreak
+	cors = base + "Access-Control-Allow-Headers: " + CorsHeaders + LineBreak + "X-Luke: chat" + LineBreak
+	extra = noStore then "Cache-Control: no-store" + LineBreak else ""
+	ctype = jsonBody is "" then "" else "Content-Type: application/json" + LineBreak
+	head = cors + extra + ctype + "Content-Length: " + jsonBody.Bytes.Length
+	head + LineBreak + "Connection: close" + HeaderSep + jsonBody
+UrlDecode(raw Text) Text
+	ChatHttp.UrlDecode("a%20b+c") is "a b c"
+	plusFixed = raw.Replace("+", " ")
+	mutable out = ""
+	mutable pos = 0
+	for as long as pos < plusFixed.Length
+		hex = DecodeAt(plusFixed, pos)
+		out = out + (hex >= 0 then Character(hex) to Text else plusFixed.characters(pos) to Text)
+		pos = pos + (hex >= 0 then 3 else 1)
+	out
+DecodeAt(text Text, pos Number) Number
+	ChatHttp.DecodeAt("%2F", 0) is 47
+	hasTwo = text.characters(pos) is "%" and pos + 2 < text.Length
+	hasTwo then HexByte(text.Substring(pos + 1, 2)) else Number.NotFound
+HexByte(pair Text) Number
+	ChatHttp.HexByte("2F") is 47
+	hi = HexVal(pair.characters(0).number)
+	lo = HexVal(pair.characters(1).number)
+	hi >= 0 and lo >= 0 then hi * 16 + lo else Number.NotFound
+HexVal(code Number) Number
+	ChatHttp.HexVal(UpperAAscii) is 10
+	if code >= ZeroAscii and code <= NineAscii
+		return code - ZeroAscii
+	upper = code >= UpperAAscii and code <= UpperFAscii
+	lower = code >= LowerAAscii and code <= LowerFAscii
+	upper then code - AlphaOffsetUpper else (lower then code - AlphaOffsetLower else Number.NotFound)
+UrlEncode(raw Text) Text
+	ChatHttp.UrlEncode("ab/cd+e") is "ab%2Fcd%2Be"
+	mutable out = ""
+	for raw.characters
+		code = value.number
+		hex = "%" + HexChars.characters((code / 16).Floor) + HexChars.characters(code % 16)
+		out = out + (IsUnreserved(value) then value to Text else hex)
+	out
+IsUnreserved(ch Character) Boolean
+	ChatHttp.IsUnreserved("~")
+	LiveSetup("").IsAsciiLetter(ch) or LiveSetup("").IsDigit(ch) or ch to Text is in "-_.~"
