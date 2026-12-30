@@ -11,6 +11,7 @@
     "luke-chat-check": "node server/luke-chat.mjs --self-check",
     "stop-check": "node --experimental-strip-types --no-warnings scripts/stop-check.mjs",
     "chat-server-check": "node scripts/chat-server-check.mjs",
+    "site-check": "node scripts/site-check.mjs",
     "contract-check": "node --experimental-strip-types --no-warnings scripts/contract-check.mjs",
     "prices-check": "node server/prices.mjs --self-check",
     "luke-chat": "node server/luke-chat.mjs --listen",
