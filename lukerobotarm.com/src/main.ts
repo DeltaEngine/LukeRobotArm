@@ -1,6 +1,7 @@
 import './style.css';
 import './install';
 import { loadCatalog } from './catalog';
+import { initStrict } from './strictBridge';
 import Overview from './pages/Overview';
 import Control from './pages/Control';
 import Voice from './pages/Voice';
@@ -100,7 +101,7 @@ window.addEventListener('DOMContentLoaded', () => {
   // (Assembly would open a second Luke session).
   let shown = false;
   menuButtons.forEach((id) => document.getElementById(id)?.addEventListener('click', () => (shown = true)));
-  void loadCatalog().finally(() => {
+  void Promise.all([loadCatalog(), initStrict()]).finally(() => {
     if (!shown) showPage(initialPage());
   });
 });

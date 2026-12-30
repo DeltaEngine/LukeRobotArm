@@ -1,0 +1,120 @@
+constant LimitPairs = (("j1", "j1"), ("j2", "j2"), ("j3", "j4"))
+constant InUseText = "Somebody else controls the robot. You can watch and stop it."
+constant ReleaseText = "Stopped. Look at the robot, then press Release."
+constant NoCommandText = "The HTTP API has no such command"
+constant NoTravelText = "NoTravel"
+constant NullText = "null"
+constant TrueText = "true"
+constant FalseText = "false"
+constant EmptyJson = "{}"
+constant TypeKey = "type"
+constant CmdKey = "command"
+constant CmdsKey = "commands"
+constant DescKey = "description"
+constant JointsKey = "joints"
+constant GripKey = "grip"
+constant PercentKey = "percent"
+constant StopText = "stop"
+constant MoveText = "move"
+constant DirKey = "direction"
+constant SeqKey = "sequence"
+constant SetJointsCmd = "set_joints"
+ReadLimits(parameters Json) Text
+	RobotControl.ReadLimits(Json(EmptyJson)) is NullText
+	RobotControl.ReadLimits(Json("{\"jointLimits\":{}}")) is EmptyJson
+	RobotControl.ReadLimits(Json("{\"jointLimits\":{\"j1\":{\"min\":-10,\"max\":10}}}")).IndexOf("\"j1\"") > 0
+	limits = parameters("jointLimits")
+	if limits.text.Trim is "" or limits.text.Trim is NullText
+		return NullText
+	mutable writer = JsonWriter.Object
+	for LimitPairs
+		part = limits(value.Key)
+		if part.text.Trim is not "" and part.text.Trim is not NullText
+			writer = writer.With(value.Value, JsonWriter(part.text.Trim))
+	writer.text
+JointPose(joints Json, travel Number) JsonWriter
+	RobotControl.JointPose(Json("{\"j1\":1,\"j2\":2,\"j3\":50,\"j4\":3,\"j5\":40}"), 400).text.IndexOf("\"p\":200") > 0
+	col = ((joints("j3") to Number) / 100) * travel
+	j1 = JsonWriter.Object.With(TypeKey, JointsKey).With("j1", joints("j1") to Number)
+	first = j1.With("j2", joints("j2") to Number).With("p", col).With("j3", joints("j4") to Number)
+	second = JsonWriter.Object.With(TypeKey, GripKey).With(PercentKey, joints("j5") to Number)
+	JsonWriter.Object.With(DescKey, "Joint pose").With(CmdsKey, JsonWriter.Array.With(first).With(second))
+IsStop(payload Json) Boolean
+	RobotControl.IsStop(Json("{\"command\":\"stop\"}"))
+	RobotControl.IsStop(Json("{\"command\":\"move\",\"direction\":\"stop\"}"))
+	RobotControl.IsStop(Json("{\"command\":\"home\"}")) is false
+	cmd = payload(CmdKey) to Text
+	cmd is StopText or cmd is MoveText and payload(DirKey) to Text is StopText
+ToMotion(payload Json, position Json, parameters Json) Text
+	RobotControl.ToMotion(Json("{\"command\":\"gripper\",\"open\":true}"), Json("{}"), Json("{}")).IndexOf("100") > 0
+	RobotControl.ToMotion(Json("{\"command\":\"nope\"}"), Json(EmptyJson), Json(EmptyJson)).IndexOf("false") > 0
+	built = MotionJson(payload, position, parameters)
+	if built is Error
+		return JsonWriter.Object.With("ok", false).With("error", NoCommandText).text
+	JsonWriter.Object.With("ok", true).With("motion", built).text
+MotionJson(payload Json, position Json, parameters Json) JsonWriter
+	RobotControl.MotionJson(Json("{\"commands\":[]}"), Json(EmptyJson), Json(EmptyJson)).text is "{\"commands\":[]}"
+	if payload(CmdsKey).text is not "" or payload("mode").text is not ""
+		return JsonWriter(payload.text.Trim)
+	cmd = payload(CmdKey) to Text
+	if cmd is SetJointsCmd or cmd is "home" or cmd is "reset"
+		return TravelMotion(cmd, payload, position, parameters)
+	if cmd is "gripper"
+		return GripMotion(payload("open").IsTrue)
+	if cmd is MoveText
+		return RobotPose(position).Step(payload(DirKey) to Text)
+	cmd is "play" and payload(SeqKey).text.Trim is not "" then PlayMotion(payload) else Error(NoCommandText)
+PlayMotion(payload Json) JsonWriter
+	RobotControl.PlayMotion(Json("{\"sequence\":[1]}")).text is "{\"commands\":[1]}"
+	RobotControl.PlayMotion(Json("{\"sequence\":{\"mode\":\"wait\"}}")).text is "{\"mode\":\"wait\"}"
+	seq = payload(SeqKey).text.Trim
+	seq.StartsWith("[") then JsonWriter.Object.With(CmdsKey, JsonWriter(seq)) else JsonWriter(seq)
+TravelMotion(cmd Text, payload Json, position Json, parameters Json) JsonWriter
+	RobotControl.TravelMotion(
+		"home",
+		Json(EmptyJson),
+		RobotPose.Sample.position,
+		Json("{\"movableZDistance\":400}")
+	).text.IndexOf("200") > 0
+	travel = parameters("movableZDistance") to Number
+	if travel is Error
+		return Error(NoTravelText)
+	cmd is SetJointsCmd then JointPose(payload(JointsKey), travel) else RobotPose(position).Home(travel)
+GripMotion(isOpen Boolean) JsonWriter
+	RobotControl.GripMotion(true).text.IndexOf("\"percent\":100") > 0
+	item = JsonWriter.Object.With(TypeKey, GripKey).With(PercentKey, isOpen then 100 else 0)
+	JsonWriter.Object.With(DescKey, "Gripper").With(CmdsKey, JsonWriter.Array.With(item))
+InterpretStatus(status Json, refusal Text, hasToken Boolean, givenToken Boolean) Text
+	RobotControl.InterpretStatus(Json("{\"status\":\"Ready\"}"), "", false, false).IndexOf("Ready") > 0
+	RobotControl.InterpretStatus(Json("{\"stopped\":true}"), "", false, false).IndexOf(ReleaseText) > 0
+	yours = status("yours").text.Trim
+	stoppedText = status("stopped").text.Trim
+	releaseText = status("release_needed").text.Trim
+	needsRelease = releaseText is TrueText or releaseText is not FalseText and stoppedText is TrueText
+	inUse = status("connected").IsTrue and yours is not TrueText and hasToken is false then InUseText else ""
+	lines = StatusLines(status, refusal is not "" then refusal else inUse, needsRelease)
+	out = JsonWriter.Object.With("clearToken", givenToken and yours is FalseText)
+	out2 = out.With("hasStop", stoppedText is not "" and stoppedText is not NullText)
+	out3 = out2.With("isReady", (status("status") to Text) is "Ready").With("needsRelease", needsRelease)
+	out3.With("text", Text.Combine(lines, "\n")).text
+StatusLines(status Json, extra Text, needsRelease Boolean) Texts
+	RobotControl.StatusLines(Json("{\"errors\":[\"A\",\"\"]}"), "B", false) is ("A", "B")
+	mutable lines = List(Text)
+	for status("errors").Elements
+		item = value to Text
+		if item is not ""
+			lines = lines + item
+	if extra is not ""
+		lines = lines + extra
+	if needsRelease and lines.Length is 0
+		lines = lines + ReleaseText
+	lines
+ParseRaw(raw Text) Text
+	RobotControl.ParseRaw("  ") is NullText
+	RobotControl.ParseRaw("home") is "{\"command\":\"home\"}"
+	RobotControl.ParseRaw("{bad") is "{\"command\":\"{bad\"}"
+	RobotControl.ParseRaw("{\"a\":1}") is "{\"a\":1}"
+	trimmed = raw.Trim
+	if trimmed is ""
+		return NullText
+	trimmed.StartsWith("{") and Json(trimmed).IsWhole then trimmed else JsonWriter.Object.With(CmdKey, trimmed).text

@@ -1,4 +1,5 @@
-/** Turns the commands of the pages into the robot's HTTP API 4.0.0 to 5.0.0. Only used with `vite --mode fake`. */
+/** Browser HTTP transport for the robot's API 4.0.0 to 5.0.0. Logic lives in ../LukeWeb. Only used with `vite --mode fake`. */
+import { callStrict, initStrict, isStrictReady } from './strictBridge.ts';
 
 type Position = {
   cartesian_mm: { x: number; y: number; z: number };
@@ -20,7 +21,6 @@ type Events = {
 };
 
 const BASE = '/robot';
-const STEP_MM = 30;
 const POLL_MS = 1000;
 const MOVING_POLL_MS = 200;
 const TIMEOUT_MS = 3000;
@@ -29,15 +29,6 @@ const RETRY_MS = 100;
 const TOKEN_KEY = 'luke-robot-token';
 // The arm halts when this page gives no sign of life for so long. Two lost answers in a row take 8 seconds.
 const HALT_AFTER_S = 10;
-// The firmware r161 and its own API description name the wrist motors differently.
-const JOINTS: Record<string, string> = {
-  Base: 'j1', Arm: 'j2',
-  'Hand rotation': 'j3', 'Hand pitch': 'j4', 'Gripper rotation': 'j5',
-  'Wrist roll': 'j3', 'Wrist pitch': 'j4', 'Wrist yaw': 'j5',
-};
-const DIRECTIONS: Record<string, [number, number, number]> = {
-  forward: [1, 0, 0], back: [-1, 0, 0], left: [0, 1, 0], right: [0, -1, 0], up: [0, 0, 1], down: [0, 0, -1],
-};
 
 class Refused extends Error {
   status: number;
@@ -74,31 +65,6 @@ async function ask(path: string, body?: unknown, method = body ? 'POST' : 'GET',
   return text ? JSON.parse(text) : {};
 }
 
-function measuredPose(position: Position): Command {
-  const pose: Command = { type: 'joints', p: position.column_height_mm };
-  for (const motor of position.motors) if (JOINTS[motor.name]) pose[JOINTS[motor.name]] = motor.angle;
-  return pose;
-}
-
-function drawnPose(position: Position): number[] {
-  const pose = measuredPose(position);
-  const grip = position.motors.find((motor) => motor.name === 'Gripper')?.percent;
-  return [pose.j1, pose.j2, pose.p, pose.j3, pose.j4, pose.j5, grip].map((value) => Number(value ?? 0));
-}
-
-/**
- * `replace` ends all work at once. Its command must be valid and must not move the arm: the last known angle of one
- * hand motor, or the gripper. The position is not asked for first, the arm would move on until the answer is there.
- */
-function stops(last: Position | null): Motion[] {
-  const pose = last ? measuredPose(last) : {};
-  const hand = ['j3', 'j4', 'j5'].find((joint) => pose[joint] !== undefined);
-  const percent = last?.motors.find((motor) => motor.name === 'Gripper')?.percent;
-  const commands: Command[] = [{ type: 'joints', [hand ?? 'j3']: hand ? pose[hand] : 0 }];
-  if (percent !== undefined) commands.push({ type: 'grip', percent });
-  return commands.map((command) => ({ mode: 'replace', description: 'Stop', commands: [command] }));
-}
-
 /** A phone that turns its screen off stops this page, and then the arm would halt in the middle of a movement. */
 let screen: Promise<WakeLockSentinel | undefined> | undefined;
 function keepScreenOn(isMoving: boolean) {
@@ -110,53 +76,29 @@ function keepScreenOn(isMoving: boolean) {
   }
 }
 
-/** Slider j4 of the page turns the hand, the robot calls that joint j3. */
-function readLimits({ jointLimits: limits }: any): Arm['limits'] {
-  return limits ? Object.fromEntries([['j1', limits.j1], ['j2', limits.j2], ['j4', limits.j3]].filter(([, range]) => range)) : null;
-}
-
-async function home(): Promise<Motion> {
-  const [position, parameters] = await Promise.all([ask('/position'), ask('/parameters')]);
-  const pose = measuredPose(position);
-  for (const joint of Object.keys(pose)) if (joint !== 'type') pose[joint] = 0;
-  pose.p = parameters.movableZDistance / 2;
-  return { mode: 'replace', description: 'Home', commands: [pose, { type: 'grip', percent: 10 }] };
-}
-
-/** Sliders of the page: j3 is the column and j5 the gripper, both in percent, j4 turns the hand. */
-async function pose(joints: Record<string, number>): Promise<Motion> {
-  const { movableZDistance } = await ask('/parameters');
-  return {
-    description: 'Joint pose',
-    commands: [
-      { type: 'joints', j1: joints.j1, j2: joints.j2, p: (joints.j3 / 100) * movableZDistance, j3: joints.j4 },
-      { type: 'grip', percent: joints.j5 },
-    ],
-  };
-}
-
-async function step(direction: string): Promise<Motion> {
-  const [x, y, z] = DIRECTIONS[direction];
-  const at = (await ask('/position')).cartesian_mm;
-  return {
-    mode: 'replace', description: `Move ${direction}`,
-    commands: [{ type: 'move', x: at.x + x * STEP_MM, y: at.y + y * STEP_MM, z: at.z + z * STEP_MM }],
-  };
-}
-
 async function toMotion(payload: any): Promise<Motion> {
+  await initStrict();
   if (payload.commands || payload.mode) return payload;
-  switch (payload.command) {
-    case 'set_joints': return pose(payload.joints);
-    case 'home': case 'reset': return home();
-    case 'gripper': return { description: 'Gripper', commands: [{ type: 'grip', percent: payload.open ? 100 : 0 }] };
-    case 'move': if (DIRECTIONS[payload.direction]) return step(payload.direction); break;
-    case 'play': if (payload.sequence) return Array.isArray(payload.sequence) ? { commands: payload.sequence } : payload.sequence;
-  }
-  throw new Error('The HTTP API has no such command');
+  let position: Position | undefined;
+  let parameters: unknown;
+  if (payload.command === 'set_joints') parameters = await ask('/parameters');
+  else if (payload.command === 'home' || payload.command === 'reset') {
+    [position, parameters] = await Promise.all([ask('/position'), ask('/parameters')]);
+  } else if (payload.command === 'move') position = await ask('/position');
+  const res = callStrict<{ ok: boolean; motion?: Motion; error?: string }>({
+    op: 'toMotion',
+    payload,
+    position: position ?? {},
+    parameters: parameters ?? {},
+  });
+  if (!res.ok) throw new Error(res.error || 'The HTTP API has no such command');
+  return res.motion!;
 }
 
-const isStop = (payload: any) => payload.command === 'stop' || (payload.command === 'move' && payload.direction === 'stop');
+const isStop = (payload: any) =>
+  isStrictReady()
+    ? callStrict<boolean>({ op: 'isStop', payload })
+    : payload.command === 'stop' || (payload.command === 'move' && payload.direction === 'stop');
 
 export function openHttp({ up, down, log, arm, seen }: Events) {
   let isOpen = true;
@@ -215,40 +157,59 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
   const isUsing = () => isMoving || !globalThis.document?.hidden;
 
   function follow(position: Position) {
+    const info = callStrict<{ isMoving: boolean; isWatched: boolean; pose: number[] }>({
+      op: 'position',
+      position,
+      hasToken: Boolean(token),
+      hasSeen: Boolean(seen),
+    });
     const wasMoving = isMoving;
-    isMoving = Boolean(token && (position.current_motion || position.pending_motions?.length));
+    isMoving = info.isMoving;
     if (wasMoving && !isMoving && Date.now() - lastSign > HALT_AFTER_S * 1000) {
       refusal = `This page had no connection for more than ${HALT_AFTER_S} seconds, so the arm was halted.`;
     }
     lastSign = Date.now();
     keepScreenOn(isMoving);
     last = position;
-    isWatched = Boolean(seen && (position.current_motion || position.pending_motions?.length));
-    if (isOpen) seen?.({ pose: drawnPose(position), isMoving: isWatched });
+    isWatched = info.isWatched;
+    if (isOpen) seen?.({ pose: info.pose, isMoving: isWatched });
   }
 
   async function look() {
     const given = isUsing() && token;
     const status = await ask('/status', undefined, 'GET', isUsing());
-    if (given && given === token && status.yours === false) keepToken('');
-    hasStop = status.stopped !== undefined;
-    if (status.status !== 'Ready') hasLimits = false;
+    const first = callStrict<{ clearToken: boolean; hasStop: boolean; isReady: boolean; needsRelease: boolean; text: string }>({
+      op: 'status',
+      status,
+      refusal,
+      hasToken: Boolean(token),
+      givenToken: Boolean(given && given === token),
+    });
+    if (first.clearToken) keepToken('');
+    hasStop = first.hasStop;
+    if (!first.isReady) hasLimits = false;
     else if (!hasLimits) {
       const parameters = await ask('/parameters');
-      limits = readLimits(parameters);
+      limits = callStrict<Arm['limits']>({ op: 'limits', parameters });
       seen?.({ parameters });
       hasLimits = true;
     }
-    const needsRelease = Boolean(status.release_needed ?? status.stopped);
-    const inUse = status.connected && !status.yours && !token ? 'Somebody else controls the robot. You can watch and stop it.' : '';
-    const lines = [...(status.errors ?? []), refusal || inUse].filter(Boolean);
-    if (needsRelease && !lines.length) lines.push('Stopped. Look at the robot, then press Release.');
-    if (isOpen) arm({ needsRelease, text: lines.join('\n'), limits });
+    const view = first.clearToken
+      ? callStrict<{ needsRelease: boolean; text: string }>({
+          op: 'status',
+          status,
+          refusal,
+          hasToken: Boolean(token),
+          givenToken: false,
+        })
+      : first;
+    if (isOpen) arm({ needsRelease: view.needsRelease, text: view.text, limits });
   }
 
   async function poll() {
     try {
-      follow(await ask('/position', undefined, 'GET', isUsing()));
+      const [position] = await Promise.all([ask('/position', undefined, 'GET', isUsing()), initStrict()]);
+      follow(position);
       await look();
       lost = 0;
       report(true);
@@ -265,6 +226,7 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
 
   async function run(payload: any, issued: number) {
     try {
+      await initStrict();
       if (issued !== issuedStops) return;
       const isRelease = payload.command === 'release';
       const motion = isRelease ? undefined : await toMotion(payload);
@@ -281,7 +243,9 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
 
   /** Repeats until the robot answers. A refused stop is tried with the next way: /stop only exists in newer robots. */
   async function stop(issued: number) {
-    const ways: [string, Motion?][] = stops(last).map((motion) => ['/move', motion]);
+    await initStrict();
+    const stopMotions = callStrict<Motion[]>({ op: 'stops', position: last });
+    const ways: [string, Motion?][] = stopMotions.map((motion) => ['/move', motion]);
     ways.splice(hasStop === false ? ways.length : 0, 0, ['/stop']);
     for (const end = Date.now() + STOP_MS; Date.now() < end && issued === issuedStops;) {
       const [path, motion] = ways[0];

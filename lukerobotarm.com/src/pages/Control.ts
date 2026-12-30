@@ -1,5 +1,6 @@
 import { catalog } from '../catalog';
 import { getDiscoveredRobot, isLukeHostname } from '../discovery';
+import { callStrict, isStrictReady } from '../strictBridge';
 import html from './Control.html?raw';
 import {
   connect,
@@ -170,17 +171,13 @@ export default function Connect() {
 
   container.querySelector('#sendBtn')?.addEventListener('click', () => {
     const input = container.querySelector('#commandInput') as HTMLInputElement;
-    const cmd = input.value.trim();
-    if (!cmd) return;
-    if (cmd.startsWith('{')) {
-      try {
-        send(JSON.parse(cmd));
-      } catch {
-        sendCommand(cmd);
-      }
-    } else {
-      sendCommand(cmd);
+    if (isStrictReady()) {
+      const parsed = callStrict<unknown>({ op: 'parseRaw', raw: input.value });
+      if (parsed) send(parsed);
+      return;
     }
+    const cmd = input.value.trim();
+    if (cmd) sendCommand(cmd);
   });
 
   container.querySelector('#playerResetBtn')?.addEventListener('click', () => {

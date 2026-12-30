@@ -106,6 +106,58 @@ const simulatorPlugin: Plugin = {
   },
 };
 
+const strictWebTypes: Record<string, string> = {
+  '.js': 'text/javascript', '.wasm': 'application/wasm',
+};
+const strictWebPlugin: Plugin = {
+  name: 'luke-strict-web',
+  configureServer(server) {
+    server.middlewares.use('/strict', (req, res) => {
+      const file = basename((req.url ?? '').split('?')[0]);
+      if (file !== 'LukeWeb.js' && file !== 'LukeWeb.wasm') {
+        res.statusCode = 404;
+        res.end();
+        return;
+      }
+      readFile(resolve('../LukeWeb/Release/Web', file)).then(
+        (data) => {
+          res.setHeader('Content-Type', strictWebTypes[extname(file)] ?? 'application/octet-stream');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(data);
+        },
+        () => {
+          res.statusCode = 404;
+          res.end('Build it first: strict build LukeWeb/LukeWeb.strict web');
+        },
+      );
+    });
+  },
+  configurePreviewServer(server) {
+    server.middlewares.use('/strict', (req, res) => {
+      const file = basename((req.url ?? '').split('?')[0]);
+      readFile(resolve('dist/strict', file)).then(
+        (data) => {
+          res.setHeader('Content-Type', strictWebTypes[extname(file)] ?? 'application/octet-stream');
+          res.end(data);
+        },
+        () => {
+          res.statusCode = 404;
+          res.end();
+        },
+      );
+    });
+  },
+  async generateBundle() {
+    for (const file of ['LukeWeb.js', 'LukeWeb.wasm']) {
+      this.emitFile({
+        type: 'asset',
+        fileName: `strict/${file}`,
+        source: await readFile(resolve('../LukeWeb/Release/Web', file)),
+      });
+    }
+  },
+};
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const apiKey = env.GEMINI_API_KEY || env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
@@ -116,7 +168,7 @@ export default defineConfig(({ mode }) => {
     server: mode === 'fake'
       ? { proxy: { '/robot': { target: 'http://127.0.0.1:8147', rewrite: (path) => path.replace(/^\/robot/, '') } } }
       : undefined,
-    plugins: [lukeChatPlugin(apiKey, debug, mongoUrl), simulatorPlugin, VitePWA({
+    plugins: [lukeChatPlugin(apiKey, debug, mongoUrl), simulatorPlugin, strictWebPlugin, VitePWA({
       // Activate updates after existing windows close; never reload during robot control.
       registerType: 'prompt',
       includeAssets: ['favicon.ico', 'app-icon-180.png'],
