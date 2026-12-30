@@ -46,6 +46,7 @@ MotorAngles Dictionary(Text, Number)
 	Sample.MotorAngles.Length is 2 and Sample.MotorAngles("j1") is 20 and Sample.MotorAngles("j3") is 5
 	RobotPose(Json("{\"motors\":[{\"name\":\"Base\"},{\"name\":\"Arm\",\"angle\":\"5\"}]}")).MotorAngles.Length is 0
 	RobotPose(Json("{\"motors\":[{\"name\":\"Wrist yaw\",\"angle\":-1}]}")).MotorAngles("j5") is -1
+	RobotPose(Json("{\"motors\":[{\"name\":\"Gripper\",\"angle\":5}]}")).MotorAngles.Length is 0
 	mutable found = Dictionary(Text, Number)
 	for position(MotorsKey).Elements
 		key = JointKey(value(NameKey) to Text)
@@ -113,7 +114,8 @@ StopCommand(command JsonWriter) JsonWriter
 	JsonWriter.Object.With(ModeKey, ReplaceMode).With(DescKey, "Stop").With(CmdsKey, JsonWriter.Array.With(command))
 Home(travel Number) JsonWriter
 	Sample.Home(420).text.StartsWith("{\"mode\":\"replace\",\"description\":\"Home\"")
-	Sample.Home(420).text.IndexOf("[{\"type\":\"joints\",\"p\":210,\"j1\":0,\"j3\":0},{\"type\":\"grip\"") > 0
+	Sample.Home(420).text.IndexOf("\"commands\":[{\"type\":\"joints\",\"p\":210,\"j1\":0,\"j3\":0},{\"type\":\"grip\"") > 0
+	Sample.Home(420).text.EndsWith(",{\"type\":\"grip\",\"percent\":10}]}")
 	RobotPose(Json(EmptyJson)).Home(420) is Error("NoMotors")
 	if position(MotorsKey).text.Trim.StartsWith("[") is false
 		return Error("NoMotors")
@@ -123,7 +125,10 @@ Home(travel Number) JsonWriter
 	cmds = JsonWriter.Array.With(pose).With(JsonWriter.Object.With(TypeKey, GripType).With(PercentKey, 10))
 	JsonWriter.Object.With(ModeKey, ReplaceMode).With(DescKey, "Home").With(CmdsKey, cmds)
 Step(direction Text) JsonWriter
-	Sample.Step("forward").text.IndexOf("\"x\":330,\"y\":60,\"z\":180") > 0
+	Sample.Step("forward").text.StartsWith("{\"mode\":\"replace\",\"description\":\"Move forward\",\"commands\":[{")
+	Sample.Step("forward").text.EndsWith("\"commands\":[{\"type\":\"move\",\"x\":330,\"y\":60,\"z\":180}]}")
+	Sample.Step("left").text.EndsWith("\"x\":300,\"y\":90,\"z\":180}]}")
+	Sample.Step("down").text.EndsWith("\"x\":300,\"y\":60,\"z\":150}]}")
 	Sample.Step("bad") is Error
 	deltas = Direction(direction)
 	if deltas is Error
@@ -146,6 +151,11 @@ Direction(name Text) Numbers
 		else Error("InvalidDirection")
 Report(hasToken Boolean, hasSeen Boolean) Text
 	Sample.Report(true, false).StartsWith("{\"isMoving\":false,\"isWatched\":false,\"pose\":[20,0,185,5,0,0,40]}")
+	RobotPose(Json("{\"current_motion\":{}}")).Report(true, true).StartsWith("{\"isMoving\":true,\"isWatched\":true,")
+	RobotPose(Json("{\"current_motion\":{}}")).Report(false, true).StartsWith("{\"isMoving\":false,\"isWatched\":true,")
+	RobotPose(Json("{\"current_motion\":{}}")).Report(true, false).StartsWith("{\"isMoving\":true,\"isWatched\":false,")
+	RobotPose(Json("{\"current_motion\":null}")).Report(true, true).StartsWith("{\"isMoving\":false,\"isWatched\":false,")
+	RobotPose(Json("{\"pending_motions\":[1]}")).Report(true, true).StartsWith("{\"isMoving\":true,\"isWatched\":true,")
 	current = position("current_motion").text.Trim
 	pending = position("pending_motions").Elements.Length
 	active = current is not "" and current is not NullText or pending > 0
