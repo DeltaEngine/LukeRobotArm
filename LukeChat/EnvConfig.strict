@@ -9,6 +9,9 @@ constant DebugEnv = "LUKE_DEBUG"
 constant ReleaseEnv = "LUKE_RELEASE"
 constant NodeEnv = "NODE_ENV"
 constant PromptFileEnv = "LUKE_CHAT_PROMPT_FILE"
+constant TokenUrlEnv = "LUKE_CHAT_TOKEN_URL"
+constant GoogleTokenUrl = "https://generativelanguage.googleapis.com/v1beta/auth_tokens"
+constant OwnComputer = "http://127.0.0.1:"
 constant PromptPathLocal = "lukerobotarm.com/src/assembly/luke-assembly-prompt.ts"
 constant PromptPathParent = "../lukerobotarm.com/src/assembly/luke-assembly-prompt.ts"
 constant Empty = EnvConfig(Dictionary(Text, Text))
@@ -66,6 +69,13 @@ Port Number
 		return DefaultPort
 	parsed = portText to Number
 	parsed is Error or parsed <= 0 or parsed > MaxPort then DefaultPort else parsed
+TokenUrl Text
+	EnvConfig(Dictionary(Text, Text)).TokenUrl is GoogleTokenUrl
+	EnvConfig(Dictionary(Text, Text).set(TokenUrlEnv, "http://127.0.0.1:8790/t")).TokenUrl is "http://127.0.0.1:8790/t"
+	EnvConfig(Dictionary(Text, Text).set(TokenUrlEnv, "https://example.com/t")).TokenUrl is GoogleTokenUrl
+	EnvConfig(Dictionary(Text, Text).set(TokenUrlEnv, "http://127.0.0.1.example.com/t")).TokenUrl is GoogleTokenUrl
+	other = Get(TokenUrlEnv)
+	other.StartsWith(OwnComputer) then other else GoogleTokenUrl
 IsDebug Boolean
 	EnvConfig.Empty.IsDebug or true
 	Get(DebugEnv) is "1" then true else Get(NodeEnv) is not "production" and Get(ReleaseEnv) is not "1"

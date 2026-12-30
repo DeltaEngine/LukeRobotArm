@@ -2,18 +2,18 @@ has logger
 has config EnvConfig
 has store SessionLimits
 has setupHelper LiveSetup
-constant AuthTokensUrl = "https://generativelanguage.googleapis.com/v1beta/auth_tokens"
 constant WsScheme = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta."
 constant ConstrainedWsBase = WsScheme + "GenerativeService.BidiGenerateContentConstrained?access_token="
-constant Breath = 0.02
-constant Patience = 2
-constant TokenTimeoutSec = 12
+constant LocalPeer = "127.0.0.1"
+constant LogLimit = 200
 constant NewSessMs = 60000
 constant HttpOk = 200
 constant HttpNoContent = 204
 constant HttpSuccessBound = 300
 constant HttpBad = 400
 constant HttpNotFound = 404
+constant HttpTimeout = 408
+constant HttpTooLarge = 413
 constant HttpMethodNotAllowed = 405
 constant HttpServerError = 500
 constant HttpBadGateway = 502
@@ -88,27 +88,39 @@ Run slow
 	Socket.Close(server)
 ServeLoop(initial LukeChat, server Number) slow
 	mutable current = initial
+	mutable callers = List(Caller)
 	for as long as true
-		if Socket.Waiting(server, Breath) is 1
-			client = Socket.Accept(server)
-			current = current.ServeClient(client)
-			Socket.Close(client)
-ServeClient(client Number) LukeChat slow
-	parsed = HandleHttp(Gather(client), "127.0.0.1")
-	ignore(Socket.Send(client, ChatHttp.FormatReply(parsed.status, parsed.body, parsed.noStore).Bytes))
-	parsed.nextState
-Gather(client Number) Text slow
-	started = Process.Elapsed
-	mutable bytes = List(Number)
-	for as long as ChatHttp.IsComplete(Text.Utf8(bytes)) is false and Process.Elapsed - started < Patience
-		if Socket.Waiting(client, Breath) is Error
-			return Error("InvalidSocket")
-		pending = Socket.Pending(client)
-		if pending is Error
-			return pending
-		if pending > 0
-			bytes = bytes + Socket.Receive(client, pending)
-	Text.Utf8(bytes)
+		callers = Caller.Read(Caller.Accept(server, callers))
+		now = Process.Elapsed
+		current = current.Answer(callers, now)
+		callers = Caller.Keep(callers, now)
+Answer(callers Callers, now Number) LukeChat slow
+	mutable current = value
+	for callers
+		if value.IsDue(now)
+			current = current.Reply(value)
+	current
+Reply(caller Caller) LukeChat slow
+	outcome = Outcome(caller)
+	if outcome is Error
+		logger.Log("Request failed: " + Short(outcome.Name))
+		caller.Finish(ChatHttp.FormatReply(HttpBad, JsonWriter.Object.With(ErrorKey, "Bad request").text, false))
+		return value
+	caller.Finish(ChatHttp.FormatReply(outcome.status, outcome.body, outcome.noStore))
+	outcome.nextState
+Short(text Text) Text
+	Initial("").Short("abc") is "abc"
+	Initial("").Short("a".Repeat(LogLimit + 1)).Length is LogLimit
+	text.Length > LogLimit then text.Substring(0, LogLimit) else text
+Outcome(caller Caller) ChatOutcome slow
+	Initial("hi").Outcome(Caller(0, 0, "GET /api/catalog HTTP/1.1\r\n\r\n".Bytes)).status is HttpOk
+	Initial("hi").Outcome(Caller(0, 0, "GET /api/catalog HTTP/1.1\r\n".Bytes)).status is HttpTimeout
+	Initial("hi").Outcome(Caller(0, 0, "a".Repeat(Caller.MaxBytes + 1).Bytes)).status is HttpTooLarge
+	if caller.IsTooLarge
+		return ChatOutcome(value, HttpTooLarge, JsonWriter.Object.With(ErrorKey, "Request too large").text)
+	if caller.IsWhole
+		return HandleHttp(caller.Request, LocalPeer)
+	ChatOutcome(value, HttpTimeout, JsonWriter.Object.With(ErrorKey, "Request timeout").text)
 HandleHttp(raw Text, peerIp Text) ChatOutcome slow
 	Initial("hi").HandleHttp("OPTIONS /api/luke-session HTTP/1.1\r\n\r\n", "1.1.1.1").status is HttpNoContent
 	Initial("hi").HandleHttp("GET /api/catalog HTTP/1.1\r\n\r\n", "1.1.1.1").status is HttpOk
@@ -123,50 +135,35 @@ HandleHttp(raw Text, peerIp Text) ChatOutcome slow
 	HandleLukeRoute(req, peerIp)
 HandleLukeRoute(req ChatHttp, peerIp Text) ChatOutcome slow
 	Initial("hi").HandleLukeRoute(ChatHttp.Parse("GET /api/luke-session HTTP/1.1\r\n\r\n"), "1.1.1.1").status is HttpOk
-	apiKey = config.ApiKey
-	debug = config.IsDebug
 	if req.Method is GetMethod and ChatHttp.IsLukeApi(req.Path)
-		return ChatOutcome(value, HttpOk, setupHelper.HealthWriter(apiKey is not "", debug).text)
+		return ChatOutcome(value, HttpOk, setupHelper.HealthWriter(config.ApiKey is not "", config.IsDebug).text)
 	fields = Json(req.FieldsJson)
 	if req.Method is PostMethod and req.Path.EndsWith(SessionEndSuffix)
 		return ChatOutcome(LukeChat(logger, config, store.End(fields(UserIdKey) to Text), setupHelper), HttpNoContent, "")
 	if req.Method is PostMethod and (req.Path.EndsWith(SessionSuffix) or req.Path.EndsWith(ChatSuffix))
-		return CreateSession(fields, req.ClientIp(peerIp), apiKey, debug)
+		return CreateSession(fields, req.ClientIp(peerIp))
 	ChatOutcome(value, HttpNotFound, JsonWriter.Object.With(ErrorKey, "Not found").With(UrlKey, req.Path).text)
-CreateSession(fields Json, ip Text, apiKey Text, debug Boolean) ChatOutcome slow
-	if apiKey is ""
+CreateSession(fields Json, ip Text) ChatOutcome slow
+	if config.ApiKey is ""
 		return ChatOutcome(value, HttpServerError, JsonWriter.Object.With(ErrorKey, LiveSetup.KeyMissingError).text)
-	nextStore = store.Take((fields(UserIdKey) to Text).Trim, ip, (Time.Now * 1000).Floor, debug)
+	nextStore = store.Take((fields(UserIdKey) to Text).Trim, ip, (Time.Now * 1000).Floor, config.IsDebug)
 	res = Json(nextStore.Reply)
 	if res(OkResult).IsTrue is false
 		return ChatOutcome(value, res("status") to Number, JsonWriter.Object.With(ErrorKey, res(ErrorKey) to Text).text)
-	MintSession(fields, nextStore, apiKey, debug)
-MintSession(fields Json, nextStore SessionLimits, apiKey Text, debug Boolean) ChatOutcome slow
+	MintSession(fields, nextStore)
+MintSession(fields Json, nextStore SessionLimits) ChatOutcome slow
 	lim = Json(nextStore.Reply)("lim")
 	sessionMs = lim(SessionMsKey) to Number
 	lang = fields(LangKey) to Text
 	setup = setupHelper.SetupWriter(lang is "" then "en" else lang, lim(TokensKey) to Number, fields("resume") to Text)
-	expire = Time(Time.Now + sessionMs / 1000).Iso8601
-	newSess = Time(Time.Now + NewSessMs / 1000).Iso8601
-	base = JsonWriter.Object.With("uses", 1).With("expireTime", expire).With("newSessionExpireTime", newSess)
-	minted = MintWithFallback(apiKey, base, setup)
-	token = Json(minted.body)("name") to Text
-	if minted.status < HttpOk or minted.status >= HttpSuccessBound or token is ""
-		failBody = JsonWriter.Object.With(ErrorKey, setupHelper.FailMessage(debug, minted.status, minted.body)).text
-		rolledBack = LukeChat(logger, config, nextStore.End(fields(UserIdKey) to Text), setupHelper)
-		return ChatOutcome(rolledBack, HttpBadGateway, failBody)
-	BuildSuccessOutcome(nextStore, token, sessionMs, setup)
+	minted = SessionToken(config).Mint(sessionMs, setup)
+	token = SessionToken(config).Token(minted)
+	if token is not ""
+		return BuildSuccessOutcome(nextStore, token, sessionMs, setup)
+	rolledBack = LukeChat(logger, config, nextStore.End(fields(UserIdKey) to Text), setupHelper)
+	ChatOutcome(rolledBack, HttpBadGateway, SessionToken(config).Failure(minted, setupHelper))
 BuildSuccessOutcome(nextStore SessionLimits, token Text, sessionMs Number, setup JsonWriter) ChatOutcome
 	Initial("").BuildSuccessOutcome(SessionLimits.Empty, "t1", 1000, JsonWriter.Object).status is HttpOk
 	wsUrl = ConstrainedWsBase + ChatHttp.UrlEncode(token)
 	base = JsonWriter.Object.With("token", token).With("wsUrl", wsUrl).With(SessionMsKey, sessionMs)
 	ChatOutcome(LukeChat(logger, config, nextStore, setupHelper), HttpOk, base.With("setup", setup).text)
-MintWithFallback(apiKey Text, base JsonWriter, setup JsonWriter) HttpResponse slow
-	locked = PostAuthToken(apiKey, base.With("bidiGenerateContentSetup", setup).text)
-	locked.status >= HttpOk and locked.status < HttpSuccessBound then locked else PostAuthToken(apiKey, base.text)
-PostAuthToken(apiKey Text, bodyText Text) HttpResponse slow
-	headers = "x-goog-api-key: " + apiKey + "\nContent-Type: application/json"
-	first = Http.Fetch(PostMethod, AuthTokensUrl, bodyText, headers, TokenTimeoutSec)
-	okStatus = first.status >= HttpOk and first.status < HttpSuccessBound
-	clientErr = first.status >= HttpBad and first.status < HttpServerError
-	okStatus or clientErr then first else Http.Fetch(PostMethod, AuthTokensUrl, bodyText, headers, TokenTimeoutSec)

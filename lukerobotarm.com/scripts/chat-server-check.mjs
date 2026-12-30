@@ -1,0 +1,215 @@
+// The Strict chat server (../LukeChat) under attack and beside server/luke-chat.mjs: `npm run chat-server-check`.
+// It runs on port 8788 with a memory limit, the token service of Google is one in this script. Port 8787 is never used.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import { resolve } from 'node:path';
+import { handleLukeRequest } from '../server/luke-chat.mjs';
+
+const PORT = 8788;
+const KEY = 'CHECK-KEY-0123456789-0123456789-01234';
+const MEMORY_LIMIT = 'C:\\code\\GitHub\\strict-lang\\DeltaEngine\\Platform\\MemoryLimit.py';
+const exe = resolve(import.meta.dirname, '../../LukeChat/LukeChat.exe');
+assert.ok(existsSync(exe), `Missing ${exe}, build it with: strict build LukeChat/LukeChat.strict`);
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// The token service: answers what `plan` says call by call, else a new token. Keeps what it was asked.
+const plan = [];
+const asked = [];
+let tokens = 0;
+const google = http.createServer((request, response) => {
+  let body = '';
+  request.on('data', (chunk) => { body += chunk; });
+  request.on('end', () => {
+    asked.push({ key: request.headers['x-goog-api-key'], type: request.headers['content-type'], body: JSON.parse(body) });
+    const [status, text] = plan.shift() ?? [200, JSON.stringify({ name: `auth_tokens/token-${++tokens}`, more: 'ä"\\' })];
+    response.writeHead(status, { 'Content-Type': 'application/json' });
+    response.end(text);
+  });
+});
+await new Promise((done) => google.listen(0, '127.0.0.1', done));
+const tokenUrl = `http://127.0.0.1:${google.address().port}/v1beta/auth_tokens`;
+const realFetch = globalThis.fetch;
+globalThis.fetch = (url, options) => realFetch(String(url).includes('/auth_tokens') ? tokenUrl : url, options);
+
+let log = '';
+let exitCode = null;
+// A quarter of a GB for the server and all it starts: Windows ends it at the limit, and then this check fails.
+const server = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
+  cwd: resolve(import.meta.dirname, '../..'),
+  env: { ...process.env, LUKE_CHAT_PORT: String(PORT), LUKE_CHAT_TOKEN_URL: tokenUrl, GEMINI_API_KEY: KEY, GOOGLE_API_KEY: '', LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '' },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+server.stdout.on('data', (chunk) => { log += chunk; });
+server.stderr.on('data', (chunk) => { log += chunk; });
+server.on('exit', (code) => { exitCode = code; });
+for (let tries = 0; tries < 50 && !log.includes(`127.0.0.1:${PORT}`); tries++) await wait(100);
+assert.ok(log.includes(`127.0.0.1:${PORT}`), `The server did not start: ${log}`);
+
+/** Raw bytes to the server. Resolves when it closes the connection or after `limit` ms. */
+function raw(data, { limit = 8000, pieces, apart = 0 } = {}) {
+  return new Promise((done) => {
+    const started = performance.now();
+    const socket = net.connect(PORT, '127.0.0.1');
+    let text = '';
+    const end = (how) => { clearTimeout(timer); socket.destroy(); done({ text, how, ms: performance.now() - started, status: Number(text.match(/^HTTP\/1\.1 (\d+)/)?.[1] ?? 0) }); };
+    const timer = setTimeout(() => end('no answer'), limit);
+    socket.on('connect', async () => {
+      for (const piece of pieces ?? [data]) { if (piece) socket.write(piece); await wait(apart); }
+    });
+    socket.on('data', (chunk) => { text += chunk.toString('utf8'); });
+    socket.on('close', () => end('closed'));
+    socket.on('error', () => {});
+  });
+}
+async function call(method, url, body, headers = {}, limit = 8000) {
+  const text = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+  const lines = [`${method} ${url} HTTP/1.1`, 'Host: check', ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`)];
+  if (text) lines.push('Content-Type: application/json', `Content-Length: ${Buffer.byteLength(text)}`);
+  const answer = await raw(`${lines.join('\r\n')}\r\n\r\n${text}`, { limit });
+  const json = answer.text.split('\r\n\r\n').slice(1).join('\r\n\r\n');
+  return { ...answer, json: json ? JSON.parse(json) : null };
+}
+/** The same request to luke-chat.mjs, in this process. */
+async function callOld(method, url, body, headers = {}) {
+  const text = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+  const lower = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
+  const request = { method, url, headers: { 'content-type': 'application/json', ...lower }, socket: { remoteAddress: '127.0.0.1' }, async *[Symbol.asyncIterator]() { if (text) yield Buffer.from(text); } };
+  const { status, json } = await handleLukeRequest(request, { apiKey: KEY, debug: false });
+  return { status, json: json ?? null };
+}
+const from = (address) => ({ 'X-Forwarded-For': address });
+
+// 1. The same answers and the same limits per visitor as luke-chat.mjs, and the same requests to the token service.
+const server500 = [500, '{"error":{"message":"backend"}}'];
+const steps = [
+  { name: 'first session', request: ['POST', '/api/luke-session', { userId: 'anna-0001', lang: 'de-DE' }, from('203.0.113.1')] },
+  { name: 'the same visitor again while it runs', request: ['POST', '/api/luke-session', { userId: 'anna-0001' }, from('203.0.113.1')] },
+  { name: 'end', request: ['POST', '/api/luke-session/end', { userId: 'anna-0001' }, from('203.0.113.1')] },
+  { name: 'a second one on the same day', request: ['POST', '/api/luke-session', { userId: 'anna-0001' }, from('203.0.113.1')] },
+  { name: 'second visitor of the address', request: ['POST', '/api/luke-session', { userId: 'bert-0002' }, from('203.0.113.1')] },
+  { name: 'third visitor of the address', request: ['POST', '/api/luke-chat', { userId: 'cleo-0003' }, from('203.0.113.1')] },
+  { name: 'fourth visitor of the address', request: ['POST', '/api/luke-session', { userId: 'dora-0004' }, from('203.0.113.1')] },
+  { name: 'the fourth from another address', request: ['POST', '/api/luke-session', { userId: 'dora-0004' }, from('203.0.113.2')] },
+  { name: 'the address in front counts', request: ['POST', '/api/luke-session', { userId: 'emil-0005' }, from('203.0.113.9, 203.0.113.1')] },
+  { name: 'no visitor', request: ['POST', '/api/luke-session', {}, from('203.0.113.3')] },
+  { name: 'a visitor of blanks', request: ['POST', '/api/luke-session', { userId: '   ' }, from('203.0.113.3')] },
+  { name: 'a long visitor name', request: ['POST', '/api/luke-session', { userId: 'x'.repeat(80) }, from('203.0.113.4')] },
+  { name: 'the same first 64 letters', request: ['POST', '/api/luke-session', { userId: `${'x'.repeat(64)}other` }, from('203.0.113.5')] },
+  { name: 'a language that is none, a handle to resume', request: ['POST', '/api/luke-chat', { userId: 'fred-0006', lang: 'invalid!"; drop', resume: 'abc-123_XYZ==' }, from('203.0.113.6')] },
+  { name: 'a handle that is none', request: ['POST', '/api/luke-session', { userId: 'gina-0007', lang: 'pt-BR', resume: 'bad handle "}' }, from('203.0.113.6')] },
+  { name: 'visitor in the address line', request: ['POST', '/api/luke-session?userId=hugo-0008&lang=fr', undefined, from('203.0.113.7')] },
+  { name: 'body broken, visitor in the header', request: ['POST', '/api/luke-session', '{bad json', { ...from('203.0.113.8'), 'X-Luke-User': 'ines-0009', 'X-Luke-Lang': 'es' }] },
+  { name: 'health', request: ['GET', '/api/luke-session'] },
+  { name: 'options', request: ['OPTIONS', '/api/luke-session'] },
+  { name: 'unknown path', request: ['GET', '/api/other'] },
+  { name: 'unknown method', request: ['DELETE', '/api/luke-session'] },
+  { name: 'the token service fails, then works', plan: [server500], request: ['POST', '/api/luke-session', { userId: 'jana-0010' }, from('203.0.113.10')] },
+  { name: 'it refuses the locked token only', plan: [[400, '{"error":{"message":"bad setup"}}']], request: ['POST', '/api/luke-session', { userId: 'karl-0011' }, from('203.0.113.11')] },
+  { name: 'it fails every time', plan: [server500, server500, server500, server500], request: ['POST', '/api/luke-session', { userId: 'lena-0012' }, from('203.0.113.12')] },
+  { name: 'after the failure the visitor has used the day', request: ['POST', '/api/luke-session', { userId: 'lena-0012' }, from('203.0.113.12')] },
+  { name: 'it refuses the key', plan: [[403, '{"error":{"message":"API key not valid"}}'], [403, '{"error":{"message":"API key not valid"}}']], request: ['POST', '/api/luke-session', { userId: 'mona-0013' }, from('203.0.113.13')] },
+  { name: 'an answer without a token', plan: [[200, '{}']], request: ['POST', '/api/luke-session', { userId: 'nico-0014' }, from('203.0.113.14')] },
+  { name: 'an answer that is no JSON', plan: [[200, '<html>busy</html>']], request: ['POST', '/api/luke-session', { userId: 'olga-0015' }, from('203.0.113.15')] },
+  { name: 'half an answer', plan: [[200, '{"name":']], request: ['POST', '/api/luke-session', { userId: 'paul-0016' }, from('203.0.113.16')] },
+];
+async function run(caller) {
+  plan.length = asked.length = tokens = 0;
+  const answers = [];
+  for (const step of steps) {
+    plan.push(...(step.plan ?? []));
+    const { status, json } = await caller(...step.request);
+    assert.equal(plan.length, 0, `${step.name}: the token service was asked less often than planned`);
+    answers.push({ name: step.name, status, json });
+  }
+  return { answers, asked: asked.splice(0) };
+}
+const strict = await run(call);
+// luke-chat.mjs writes every session to the console.
+const consoles = { log: console.log, warn: console.warn, error: console.error };
+console.log = console.warn = console.error = () => {};
+const old = await run(callOld);
+Object.assign(console, consoles);
+const soon = (text, ms) => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(text) && Math.abs(Date.parse(text) - Date.now() - ms) < 60_000;
+for (const side of [strict, old]) {
+  for (const { key, type, body } of side.asked) {
+    assert.deepEqual([key, type], [KEY, 'application/json']);
+    assert.ok(soon(body.expireTime, 45 * 60_000) && soon(body.newSessionExpireTime, 60_000), JSON.stringify(body).slice(0, 200));
+    delete body.expireTime;
+    delete body.newSessionExpireTime;
+  }
+}
+// On Windows the prompt file has line ends of two characters: luke-chat.mjs keeps them, Strict reads lines.
+const sameLines = (value) => JSON.parse(JSON.stringify(value).replaceAll('\\r\\n', '\\n'));
+/** The first place where two values differ, a whole prompt is too long to read. */
+function same(actual, expected, name) {
+  const [left, right] = [JSON.stringify(sameLines(actual)), JSON.stringify(sameLines(expected))];
+  const at = [...left].findIndex((letter, index) => letter !== right[index]);
+  assert.ok(left === right, `${name}: Strict ${left.slice(Math.max(at - 60, 0), at + 100)} but luke-chat.mjs ${right.slice(Math.max(at - 60, 0), at + 100)}`);
+}
+for (const [index, answer] of strict.answers.entries()) same(answer, old.answers[index], answer.name);
+same(strict.asked, old.asked, 'what the token service was asked');
+assert.deepEqual(strict.answers.map(({ status }) => status), [200, 200, 204, 429, 200, 200, 429, 200, 200, 400, 400, 200, 200, 200, 200, 200, 200, 200, 204, 404, 404, 200, 200, 502, 429, 502, 502, 502, 502]);
+assert.ok(strict.asked.some(({ body }) => body.bidiGenerateContentSetup) && strict.asked.some(({ body }) => !body.bidiGenerateContentSetup));
+let comparisons = strict.answers.length + strict.asked.length;
+
+// 2. No request ends the server, none gets more than 64 KB into its memory, none makes the others wait.
+const alive = async () => exitCode === null && (await call('GET', '/api/luke-session')).status === 200;
+const deep = `{"userId":${'['.repeat(5000)}${']'.repeat(5000)}}`;
+const broken = [
+  ['an empty line', '\r\n\r\n', 404], ['bytes that are no text', Buffer.from([0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28, 0x0d, 0x0a, 0x0d, 0x0a]), 404],
+  ['a path that is no text', Buffer.concat([Buffer.from('GET /api/'), Buffer.from([0xff, 0xfe]), Buffer.from(' HTTP/1.1\r\n\r\n')]), 404],
+  ['a body that is no text', Buffer.concat([Buffer.from('POST /api/luke-session/end HTTP/1.1\r\nContent-Length: 6\r\n\r\n{"'), Buffer.from([0xc3, 0x28, 0xff, 0x7d])]), 204],
+  ['JSON nested 5000 deep', `POST /api/luke-session/end HTTP/1.1\r\nContent-Length: ${deep.length}\r\n\r\n${deep}`, 400],
+  ['the same to start a session', `POST /api/luke-session HTTP/1.1\r\nContent-Length: ${deep.length}\r\n\r\n${deep}`, 400],
+  ['a visitor that is an object', 'POST /api/luke-session/end HTTP/1.1\r\nContent-Length: 18\r\n\r\n{"userId":{"a":1}}', 204],
+  ['a list as body', 'POST /api/luke-session/end HTTP/1.1\r\nContent-Length: 5\r\n\r\n[1,2]', 204],
+  ['percent signs', 'POST /api/luke-session/end?userId=%zz%&lang=% HTTP/1.1\r\n\r\n', 204],
+  ['a length below zero', 'POST /api/luke-session/end HTTP/1.1\r\nContent-Length: -5\r\n\r\n{}', 204],
+  ['a length that is no number', 'POST /api/luke-session/end HTTP/1.1\r\nContent-Length: 1e99\r\n\r\n{}', 204],
+  ['only a method', 'GET\r\n\r\n', 404], ['an address line of 100 KB', `GET /api/catalog?${'a'.repeat(100_000)} HTTP/1.1\r\n\r\n`, 413],
+  ['a header without end of 200 KB', `GET /api/catalog HTTP/1.1\r\n${'X: y\r\n'.repeat(33_000)}`, 413],
+  ['a body of 64 MB', Buffer.concat([Buffer.from(`POST /api/luke-session HTTP/1.1\r\nContent-Length: ${64 * 2 ** 20}\r\n\r\n`), Buffer.alloc(64 * 2 ** 20, 0x61)]), 413],
+];
+for (const [name, bytes, expected] of broken) {
+  const answer = await raw(bytes, { limit: 30_000 });
+  // The server closes while such a sender still writes, then Windows may drop the answer on the way back.
+  assert.ok(answer.status === expected || (expected === 413 && answer.status === 0), `${name}: status ${answer.status} (${answer.how}), not ${expected}`);
+  assert.ok(await alive(), `${name} ended the server: ${log.slice(-600)}`);
+  comparisons++;
+}
+const silent = Array.from({ length: 20 }, () => raw('', { limit: 10_000 }));
+const slow = [raw('GET /api/catalog HTTP/1.1\r\nHost'), raw('POST /api/luke-session HTTP/1.1\r\nContent-Length: 500\r\n\r\n{"userId":"u1"'), raw('POST /api/luke-session HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n{}')];
+await wait(100);
+const beside = await Promise.all(Array.from({ length: 40 }, () => call('GET', '/api/catalog')));
+assert.ok(beside.every(({ status, ms }) => status === 200 && ms < 500), `behind 23 silent and slow senders the slowest of 40 took ${Math.max(...beside.map(({ ms }) => ms)).toFixed(0)} ms`);
+for (const answer of await Promise.all([...silent, ...slow])) assert.ok(answer.status === 408 && answer.ms < 3000, `a silent sender got ${answer.status} after ${answer.ms.toFixed(0)} ms`);
+const pieces = await raw(null, { pieces: ['GET /api/cat', 'alog HTTP/1.1\r\nHo', 'st: x\r\n', '\r\n'], apart: 200 });
+assert.equal(pieces.status, 200, 'a request in four pieces');
+comparisons += 4;
+
+// 3. A token service that is not there: an answer, no end of the server.
+plan.length = 0;
+await new Promise((done) => google.close(done));
+// Known limit: one token request at a time, so everybody else waits for it. Here four tries at a closed port.
+const waiting = wait(100).then(() => call('GET', '/api/catalog', undefined, {}, 60_000));
+const refused = await call('POST', '/api/luke-session', { userId: 'quin-0017' }, from('203.0.113.17'), 60_000);
+assert.deepEqual([refused.status, refused.json], [502, { error: 'Luke could not start (no response from Gemini)' }]);
+const behind = await waiting;
+assert.equal(behind.status, 200);
+console.log(`token service gone: answer after ${(refused.ms / 1000).toFixed(1)} s, a price request beside it waited ${(behind.ms / 1000).toFixed(1)} s`);
+assert.ok(await alive(), `a token service that is gone ended the server: ${log.slice(-600)}`);
+comparisons++;
+
+// 4. The key is in no answer and in no line of the log, and the server is still there within its memory limit.
+const everything = JSON.stringify([strict.answers, refused.json]);
+assert.ok(!everything.includes(KEY), 'the key is in an answer');
+assert.ok(await alive(), `the server is gone at the end: ${log.slice(-600)}`);
+server.kill();
+assert.ok(!log.includes(KEY) && !log.includes(KEY.slice(0, 12)), `the key is in the log: ${log.replaceAll(KEY, '<key>').slice(0, 800)}`);
+assert.ok(!/ENDED AT THE LIMIT/.test(log), log.slice(-300));
+comparisons += 3;
+console.log(`chat server check ok (${comparisons} comparisons, ${log.trim().split('\n').length} lines in the log)`);
+process.exit(0);

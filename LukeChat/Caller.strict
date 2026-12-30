@@ -1,0 +1,61 @@
+has socket Number
+has since Number
+has bytes Numbers
+constant Patience = 2
+constant MaxBytes = 65536
+constant Breath = 0.02
+constant Tick = 0.002
+constant Small = "GET / HTTP/1.1\r\n\r\n"
+constant Post = "POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n"
+More Caller slow
+	Caller(0, 0).More is Error
+	pending = Socket.Pending(socket)
+	if pending is Error
+		return pending
+	room = MaxBytes + 1 - bytes.Length
+	pending <= 0 or room <= 0 then value else Caller(socket, since, bytes + Socket.Receive(socket, pending.Minimum(room)))
+Request Text
+	Caller(0, 0, Small.Bytes).Request is Small
+	Caller(0, 0).Request is ""
+	Text.Utf8(bytes)
+IsTooLarge Boolean
+	Caller(0, 0, Small.Bytes).IsTooLarge is false
+	Caller(0, 0, "a".Repeat(MaxBytes).Bytes).IsTooLarge is false
+	Caller(0, 0, "a".Repeat(MaxBytes + 1).Bytes).IsTooLarge
+	bytes.Length > MaxBytes
+IsWhole Boolean
+	Caller(0, 0, Small.Bytes).IsWhole
+	Caller(0, 0, "GET / HTTP/1.1\r\n".Bytes).IsWhole is false
+	Caller(0, 0).IsWhole is false
+	ChatHttp.IsComplete(Request)
+IsDue(now Number) Boolean
+	Caller(0, 5, Small.Bytes).IsDue(5)
+	Caller(0, 5, (Post + "a".Repeat(MaxBytes)).Bytes).IsDue(5)
+	Caller(0, 5, (Post + "a").Bytes).IsDue(5) is false
+	Caller(0, 5).IsDue(5 + Patience) and Caller(0, 5).IsDue(4.9 + Patience) is false
+	IsTooLarge or now - since >= Patience or IsWhole
+Accept(server Number, callers Callers) Callers slow
+	Caller.Accept(0, List(Caller)) is Error
+	if Socket.Waiting(server, callers.Length is 0 then Breath else Tick) is not 1
+		return callers
+	client = Socket.Accept(server)
+	client is Error then callers else callers + Caller(client, Process.Elapsed)
+Read(callers Callers) Callers slow
+	Caller.Read(List(Caller)).Length is 0
+	Caller.Read((Caller(0, 0), Caller(0, 1))).Length is 0
+	mutable alive = List(Caller)
+	for callers
+		fed = value.More
+		if fed is Error
+			ignore(Socket.Close(value.socket))
+		else
+			alive = alive + fed
+	alive
+Keep(callers Callers, now Number) Callers
+	Caller.Keep((Caller(0, 5), Caller(0, 5, Small.Bytes), Caller(0, 1)), 5).Length is 1
+	for callers
+		if value.IsDue(now) is false
+			value
+Finish(reply Text) slow
+	ignore(Socket.Send(socket, reply.Bytes))
+	ignore(Socket.Close(socket))

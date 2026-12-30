@@ -1,0 +1,48 @@
+has config EnvConfig
+constant KeyHeader = "Content-Type: application/json\nx-goog-api-key: "
+constant TimeoutSeconds = 12
+constant Ok = 200
+constant Redirect = 300
+constant ClientFault = 400
+constant ServerFault = 500
+constant BadGateway = 502
+constant NewSessionSeconds = 60
+constant Deep = 5000
+constant Named = "{\"name\":\"auth_tokens/t1\"}"
+constant Test = SessionToken(EnvConfig.Empty)
+Mint(sessionMs Number, setup JsonWriter) HttpResponse slow
+	expire = Time(Time.Now + sessionMs / 1000).Iso8601
+	newSession = Time(Time.Now + NewSessionSeconds).Iso8601
+	base = JsonWriter.Object.With("uses", 1).With("expireTime", expire).With("newSessionExpireTime", newSession)
+	locked = Answer(base.With("bidiGenerateContentSetup", setup).text)
+	IsFine(locked.status) then locked else Answer(base.text)
+Answer(request Text) HttpResponse slow
+	first = Try(request)
+	IsFine(first.status) or first.status >= ClientFault and first.status < ServerFault then first else Try(request)
+Try(request Text) HttpResponse slow
+	answer = Http.Fetch("POST", config.TokenUrl, request, KeyHeader + config.ApiKey, TimeoutSeconds)
+	answer is Error then HttpResponse(0, "", "token request failed") else answer
+IsFine(status Number) Boolean
+	Test.IsFine(Ok) and Test.IsFine(Redirect - 1)
+	Test.IsFine(Ok - 1) is false and Test.IsFine(Redirect) is false and Test.IsFine(0) is false
+	status >= Ok and status < Redirect
+Token(answer HttpResponse) Text
+	Test.Token(HttpResponse(Ok, "", Named)) is "auth_tokens/t1"
+	Test.Token(HttpResponse(ServerFault, "", Named)) is "" and Test.Token(HttpResponse(0, "", Named)) is ""
+	Test.Token(HttpResponse(Ok, "", "{}")) is ""
+	IsFine(answer.status) then Name(answer.body) else ""
+Failure(answer HttpResponse, setup LiveSetup) Text
+	Test.Failure(HttpResponse(Ok, "", "{}"), LiveSetup("")).StartsWith("{\"error\":\"Luke could not start (")
+	Test.Failure(HttpResponse(Ok, "", "{}"), LiveSetup("")).IndexOf("502") > 0
+	Test.Failure(HttpResponse(403, "", "{}"), LiveSetup("")).IndexOf("403") > 0
+	Test.Failure(HttpResponse(403, "", "{}"), LiveSetup("")).IndexOf("502") < 0
+	shown = IsFine(answer.status) then BadGateway else answer.status
+	JsonWriter.Object.With("error", setup.FailMessage(config.IsDebug, shown, answer.body)).text
+Name(answer Text) Text
+	Test.Name(Named) is "auth_tokens/t1"
+	Test.Name("{\"error\":{\"code\":400}}") is "" and Test.Name("<html>") is ""
+	Test.Name("") is "" and Test.Name("{\"name\":") is "" and Test.Name("[{\"name\":\"t\"}]") is ""
+	Test.Name("7") is "" and Test.Name("\"name\"") is ""
+	Test.Name("{\"name\":" + "[".Repeat(Deep) + "]".Repeat(Deep) + "}") is ""
+	named = Json(answer)
+	named.IsWhole then named("name") to Text else ""
