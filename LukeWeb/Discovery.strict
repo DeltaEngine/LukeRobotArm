@@ -1,0 +1,86 @@
+constant HexDigits = "0123456789abcdef"
+constant Digits = "0123456789"
+constant LocalSuffix = ".local"
+constant BootstrapHost = "luke.local"
+constant TrueText = "true"
+constant FalseText = "false"
+constant HostKey = "host"
+constant IdLength = 11
+constant HostLength = 17
+constant MaxOctet = 255
+constant ClassBLow = 172
+constant ClassBMax = 31
+constant ClassCFirst = 192
+constant ClassCSecond = 168
+constant SampleHead = "{\"type\":\"luke-robot\",\"version\":1,\"id\":\"Luke-A1B2C3\","
+constant SampleTail = "\"host\":\"Luke-A1B2C3.local\",\"ip\":\"192.168.1.42\",\"ready\":true}"
+constant SampleRobot = Json(SampleHead + SampleTail)
+IsLukeId(id Text) Boolean
+	Discovery.IsLukeId("Luke-A1B2C3")
+	Discovery.IsLukeId("luke-00ff99")
+	Discovery.IsLukeId("Luke-12345") is false
+	Discovery.IsLukeId("Luke-ZZZZZZ") is false
+	if id.Length is not IdLength or id.Lower.StartsWith("luke-") is false
+		return false
+	for id.Lower.Substring(5, 6)
+		if value is not in HexDigits
+			return false
+	true
+IsLukeHost(host Text) Boolean
+	Discovery.IsLukeHost("Luke-A1B2C3.local")
+	Discovery.IsLukeHost("Luke-A1B2C3.local.evil") is false
+	host.Length is HostLength and host.Lower.EndsWith(LocalSuffix) and IsLukeId(host.Substring(0, IdLength))
+IsOctet(part Text) Boolean
+	Discovery.IsOctet("0") and Discovery.IsOctet("255")
+	Discovery.IsOctet("01") is false and Discovery.IsOctet("256") is false and Discovery.IsOctet("") is false
+	if part.Length < 1 or part.Length > 3 or part.Length > 1 and part.StartsWith("0")
+		return false
+	for part
+		if value is not in Digits
+			return false
+	(part to Number) <= MaxOctet
+IsPrivateIp(text Text) Boolean
+	Discovery.IsPrivateIp("192.168.1.42") and Discovery.IsPrivateIp("10.0.0.1") and Discovery.IsPrivateIp("172.16.0.1")
+	Discovery.IsPrivateIp("172.32.0.1") is false and Discovery.IsPrivateIp("8.8.8.8") is false
+	parts = text.Split(".")
+	if parts.Length is not 4
+		return false
+	for parts
+		if IsOctet(value) is false
+			return false
+	first = parts(0) to Number
+	second = parts(1) to Number
+	isClassB = first is ClassBLow and second >= 16 and second <= ClassBMax
+	first is 10 or isClassB or first is ClassCFirst and second is ClassCSecond
+CandidateHosts(savedHost Text) Text
+	Discovery.CandidateHosts("") is "[\"luke.local\"]"
+	Discovery.CandidateHosts("Luke-A1B2C3.local") is "[\"Luke-A1B2C3.local\",\"luke.local\"]"
+	Discovery.CandidateHosts("127.0.0.1") is "[\"luke.local\"]"
+	mutable writer = JsonWriter.Array
+	isAllowed = savedHost is BootstrapHost or IsLukeHost(savedHost) or IsPrivateIp(savedHost)
+	if isAllowed and savedHost is not BootstrapHost
+		writer = writer.With(savedHost)
+	writer.With(BootstrapHost).text
+IsJsonText(item Json) Boolean
+	Discovery.IsJsonText(Json("\"abc\"")) and Discovery.IsJsonText(Json("1")) is false
+	item.text.Trim.StartsWith("\"")
+IsValidIdentity(robot Json, host Text) Boolean
+	Discovery.IsValidIdentity(SampleRobot, BootstrapHost)
+	Discovery.IsValidIdentity(SampleRobot, "Luke-FFFFFF.local") is false
+	Discovery.IsValidIdentity(Json("{}"), BootstrapHost) is false
+	if robot.text.Trim.StartsWith("{") is false or robot("version").text.Trim is not "1"
+		return false
+	if (robot("type") to Text) is not "luke-robot" or IsJsonText(robot("id")) is false
+		return false
+	readyText = robot("ready").text.Trim
+	readyText is not TrueText and readyText is not FalseText then false else IsValidAddress(robot, host)
+IsValidAddress(robot Json, host Text) Boolean
+	Discovery.IsValidAddress(SampleRobot, "luke-a1b2c3.local")
+	Discovery.IsValidAddress(SampleRobot, "Luke-000000.local") is false
+	if IsJsonText(robot(HostKey)) is false or IsJsonText(robot("ip")) is false
+		return false
+	idText = robot("id") to Text
+	hostText = robot(HostKey) to Text
+	if IsLukeId(idText) is false or hostText.Lower is not (idText + LocalSuffix).Lower
+		return false
+	IsPrivateIp(robot("ip") to Text) and (IsLukeHost(host) is false or host.Lower is hostText.Lower)

@@ -4,8 +4,11 @@ constant ParamsKey = "parameters"
 constant PayloadKey = "payload"
 constant StatusKey = "status"
 constant TokenKey = "hasToken"
+constant TrueText = "true"
+constant FalseText = "false"
+constant HostKey = "host"
 Handle(line Text) Text
-	LukeWeb.Handle("{\"op\":\"isStop\",\"payload\":{\"command\":\"stop\"}}") is "true"
+	LukeWeb.Handle("{\"op\":\"isStop\",\"payload\":{\"command\":\"stop\"}}") is TrueText
 	LukeWeb.Handle("{\"op\":\"parseRaw\",\"raw\":\"home\"}") is "{\"command\":\"home\"}"
 	json = Json(line)
 	op = json("op") to Text
@@ -14,7 +17,7 @@ Handle(line Text) Text
 	if op is "limits"
 		return RobotControl.ReadLimits(json(ParamsKey))
 	if op is "isStop"
-		return RobotControl.IsStop(json(PayloadKey)) then "true" else "false"
+		return RobotControl.IsStop(json(PayloadKey)) then TrueText else FalseText
 	if op is "toMotion"
 		return RobotControl.ToMotion(json(PayloadKey), json(PosKey), json(ParamsKey))
 	op is StatusKey then HandleStatus(json) else HandleOther(op, json)
@@ -28,7 +31,16 @@ HandleStatus(json Json) Text
 	)
 HandleOther(op Text, json Json) Text
 	LukeWeb.HandleOther("parseRaw", Json("{\"raw\":\"home\"}")) is "{\"command\":\"home\"}"
-	op is "parseRaw" then RobotControl.ParseRaw(json("raw") to Text) else JsonWriter.Object.With("error", op).text
+	LukeWeb.HandleOther("isLukeHost", Json("{\"host\":\"Luke-A1B2C3.local\"}")) is TrueText
+	if op is "parseRaw"
+		return RobotControl.ParseRaw(json("raw") to Text)
+	if op is "isLukeHost"
+		return Discovery.IsLukeHost(json(HostKey) to Text) then TrueText else FalseText
+	if op is "discoveryHosts"
+		return Discovery.CandidateHosts(json("savedHost") to Text)
+	if op is "validateIdentity"
+		return Discovery.IsValidIdentity(json("robot"), json(HostKey) to Text) then TrueText else FalseText
+	JsonWriter.Object.With("error", op).text
 HandlePose(op Text, json Json) Text
 	LukeWeb.HandlePose("stops", Json("{\"position\":null}")).IndexOf("Stop") > 0
 	pos = json(PosKey)

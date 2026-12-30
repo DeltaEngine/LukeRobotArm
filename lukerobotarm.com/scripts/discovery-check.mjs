@@ -5,8 +5,9 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
 const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-const source = readFileSync(new URL('../src/discovery.ts', import.meta.url), 'utf8');
-const { discoverRobot, isLukeHostname } = await import('data:text/javascript;base64,' + Buffer.from(compile(source)).toString('base64'));
+const { initStrict } = await import(new URL('../src/strictBridge.ts', import.meta.url));
+await initStrict();
+const { discoverRobot, isLukeHostname } = await import(new URL('../src/discovery.ts', import.meta.url));
 const robot = { type: 'luke-robot', version: 1, id: 'Luke-A1B2C3', host: 'Luke-A1B2C3.local', ip: '192.168.1.42', ready: true };
 const calls = [];
 let payload = robot;

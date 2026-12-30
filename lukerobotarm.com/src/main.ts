@@ -87,7 +87,7 @@ function showPage(raw: string) {
 
 menuButtons.forEach((btnId) => {
   document.getElementById(btnId)?.addEventListener('click', () => {
-    showPage(btnId.replace('Btn', '').toLowerCase());
+    void initStrict().then(() => showPage(btnId.replace('Btn', '').toLowerCase()));
   });
 });
 

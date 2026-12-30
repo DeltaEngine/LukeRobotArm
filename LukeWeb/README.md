@@ -8,4 +8,5 @@ Only the robot firmware knows the arm lengths (`/parameters`). No arm lengths ar
 | --- | --- |
 | `RobotPose` | reads `/position` motors, builds stop, home and Cartesian step motions |
 | `RobotControl` | reads `/parameters` limits and `/status`, translates page commands to `/move` JSON |
+| `Discovery` | validates `Luke-<id>.local`, private IPv4 and `/.well-known/luke` identity JSON |
 | `LukeWeb` | JSON-line bridge (`Process.InputLine` / `logger.Log`) for the browser and parity tests |
