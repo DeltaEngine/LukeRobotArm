@@ -1,0 +1,154 @@
+constant NullText = "null"
+constant EmptyJson = "{}"
+constant PricesKey = "prices"
+constant ModelsKey = "models"
+constant AddonsKey = "addons"
+constant ControlKey = "control"
+constant JointsKey = "joints"
+constant IdKey = "id"
+constant LabelKey = "label"
+constant MinKey = "min"
+constant MaxKey = "max"
+constant ValueKey = "value"
+constant MaxMoney = 100000
+constant MaxJoints = 12
+constant MaxSpan = 10000
+constant ModelIds = ("mini", "standard", "pro")
+constant ModelSeed = (("mini", 249), ("standard", 499), ("pro", 899))
+constant AddonSeed = (
+	("customColor", 29),
+	("camera", 29),
+	("gamepad", 10),
+	("secondGripper", 39),
+	("rotate", 39),
+	("dof4", 99),
+	("kit", 19),
+	("reach", 149),
+	("column700", 99),
+	("column1000", 199),
+	("conveyor", 149)
+)
+constant Theta = Character(952)
+constant EnDash = Character(8211)
+constant JointIds = ("j1", "j2", "j3", "j4", "j5")
+constant JointLabels = (
+	"Base (" + Theta + "1)",
+	"Shoulder (" + Theta + "2)",
+	"Z height",
+	"Wrist",
+	"Gripper"
+)
+constant JointBounds = ((-180, 180, 0), (-90, 90, 0), (0, 100, 50), (-180, 180, 0), (0, 100, 50))
+SeedPrices JsonWriter
+	Catalog.SeedPrices.text.IndexOf("249") > 0
+	mutable models = JsonWriter.Object
+	for ModelSeed
+		models = models.With(value.Key, value.Value)
+	mutable addons = JsonWriter.Object
+	for AddonSeed
+		addons = addons.With(value.Key, value.Value)
+	JsonWriter.Object.With(ModelsKey, models).With(AddonsKey, addons)
+SeedJoints JsonWriter
+	Catalog.SeedJoints.text.IndexOf("j5") > 0
+	mutable list = JsonWriter.Array
+	for JointIds
+		bounds = JointBounds(index)
+		first = JsonWriter.Object.With(IdKey, value).With(LabelKey, JointLabels(index))
+		list = list.With(first.With(MinKey, bounds(0)).With(MaxKey, bounds(1)).With(ValueKey, bounds(2)))
+	list
+SeedCatalog JsonWriter
+	Catalog.SeedCatalog.text.IndexOf(JointsKey) > 0
+	JsonWriter.Object.With(PricesKey, SeedPrices).With(ControlKey, JsonWriter.Object.With(JointsKey, SeedJoints))
+Money(amount Number) Text
+	Catalog.Money(249) is "$249"
+	"$" + amount
+AffordableBand(catalog Json) Text
+	Catalog.AffordableBand(Json(SeedCatalog.text)).StartsWith("$249")
+	models = catalog(PricesKey)(ModelsKey)
+	Money(models("mini") to Number) + EnDash + Money(models("standard") to Number)
+IsJsonNumber(item Json) Boolean
+	Catalog.IsJsonNumber(Json("5")) and Catalog.IsJsonNumber(Json("\"5\"")) is false
+	raw = item.text.Trim
+	raw is not "" and JsonText(raw).Num(0, raw.Length) is raw.Length
+ReadMoneyInt(item Json, key Text) Number
+	Catalog.ReadMoneyInt(Json("{\"a\":10}"), "a") is 10
+	Catalog.ReadMoneyInt(Json("{\"a\":-1}"), "a") is Number.NotFound
+	Catalog.ReadMoneyInt(Json("{\"a\":1.5}"), "a") is Number.NotFound
+	child = item(key)
+	if IsJsonNumber(child) is false
+		return Number.NotFound
+	amount = child to Number
+	amount >= 0 and amount <= MaxMoney and amount.Floor is amount then amount else Number.NotFound
+NormalizeModels(raw Json) JsonWriter
+	Catalog.NormalizeModels(Json("{\"mini\":1,\"standard\":2,\"pro\":3}")).text.IndexOf("standard") > 0
+	Catalog.NormalizeModels(Json(EmptyJson)).text is ""
+	mutable models = JsonWriter.Object
+	for ModelIds
+		amount = ReadMoneyInt(raw, value)
+		if amount is Number.NotFound
+			return JsonWriter("")
+		models = models.With(value, amount)
+	models
+NormalizeAddons(raw Json) JsonWriter
+	Catalog.NormalizeAddons(Json("{\"camera\":1}")).text is ""
+	mutable addons = JsonWriter.Object
+	for AddonSeed
+		amount = ReadMoneyInt(raw, value.Key)
+		if amount is Number.NotFound
+			return JsonWriter("")
+		addons = addons.With(value.Key, amount)
+	addons
+NormalizePrices(raw Json) Text
+	Catalog.NormalizePrices(Json(SeedPrices.text)).IndexOf("249") > 0
+	Catalog.NormalizePrices(Json(NullText)) is NullText
+	if raw.text.Trim.StartsWith("{") is false
+		return NullText
+	models = NormalizeModels(raw(ModelsKey))
+	addons = NormalizeAddons(raw(AddonsKey))
+	if models.text is "" or addons.text is ""
+		return NullText
+	JsonWriter.Object.With(ModelsKey, models).With(AddonsKey, addons).text
+NormalizeJoint(item Json) JsonWriter
+	Catalog.NormalizeJoint(Json("{\"id\":\"j1\",\"label\":\"B\",\"min\":0,\"max\":10,\"value\":5}")).text.IndexOf("j1") > 0
+	Catalog.NormalizeJoint(Json("{\"id\":\"j1\",\"label\":\"B\",\"min\":5,\"max\":1,\"value\":0}")).text is ""
+	if item.text.Trim.StartsWith("{") is false or item(IdKey).text.Trim.StartsWith("\"") is false
+		return JsonWriter("")
+	id = item(IdKey) to Text
+	label = item(LabelKey) to Text
+	if id is "" or label is "" or item(LabelKey).text.Trim.StartsWith("\"") is false
+		return JsonWriter("")
+	NormalizeJointNumbers(item, id, label)
+NormalizeJointNumbers(item Json, id Text, label Text) JsonWriter
+	Catalog.NormalizeJointNumbers(Json("{\"min\":0,\"max\":10,\"value\":5}"), "j1", "B").text.IndexOf("10") > 0
+	if IsJsonNumber(item(MinKey)) is false or IsJsonNumber(item(MaxKey)) is false or IsJsonNumber(item(ValueKey)) is false
+		return JsonWriter("")
+	low = item(MinKey) to Number
+	high = item(MaxKey) to Number
+	val = item(ValueKey) to Number
+	if low >= high or high - low > MaxSpan or val < low or val > high
+		return JsonWriter("")
+	JsonWriter.Object.With(IdKey, id).With(LabelKey, label).With(MinKey, low).With(MaxKey, high).With(ValueKey, val)
+NormalizeJoints(list Json) Text
+	Catalog.NormalizeJoints(Json(SeedJoints.text)).IndexOf("j1") > 0
+	Catalog.NormalizeJoints(Json("[]")) is NullText
+	if list.text.Trim.StartsWith("[") is false or list.Elements.Length is 0 or list.Elements.Length > MaxJoints
+		return NullText
+	mutable out = JsonWriter.Array
+	for list.Elements
+		joint = NormalizeJoint(value)
+		if joint.text is ""
+			return NullText
+		out = out.With(joint)
+	out.text
+NormalizeCatalog(raw Json) Text
+	Catalog.NormalizeCatalog(Json("{\"prices\":" + SeedPrices.text + "}")).IndexOf("249") > 0
+	Catalog.NormalizeCatalog(Json(EmptyJson)) is NullText
+	if raw.text.Trim.StartsWith("{") is false
+		return NullText
+	prices = NormalizePrices(raw(PricesKey))
+	joints = NormalizeJoints(raw(ControlKey)(JointsKey))
+	if prices is NullText and joints is NullText
+		return NullText
+	pricesWriter = prices is NullText then SeedPrices else JsonWriter(prices)
+	jointsWriter = joints is NullText then SeedJoints else JsonWriter(joints)
+	JsonWriter.Object.With(PricesKey, pricesWriter).With(ControlKey, JsonWriter.Object.With(JointsKey, jointsWriter)).text

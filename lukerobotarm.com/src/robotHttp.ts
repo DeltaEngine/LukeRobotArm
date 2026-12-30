@@ -77,7 +77,7 @@ function keepScreenOn(isMoving: boolean) {
 }
 
 async function toMotion(payload: any): Promise<Motion> {
-  await initStrict();
+  if (!isStrictReady()) await initStrict();
   if (payload.commands || payload.mode) return payload;
   let position: Position | undefined;
   let parameters: unknown;
@@ -208,7 +208,9 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
 
   async function poll() {
     try {
-      const [position] = await Promise.all([ask('/position', undefined, 'GET', isUsing()), initStrict()]);
+      const position = isStrictReady()
+        ? await ask('/position', undefined, 'GET', isUsing())
+        : (await Promise.all([ask('/position', undefined, 'GET', isUsing()), initStrict()]))[0];
       follow(position);
       await look();
       lost = 0;
@@ -226,7 +228,7 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
 
   async function run(payload: any, issued: number) {
     try {
-      await initStrict();
+      if (!isStrictReady()) await initStrict();
       if (issued !== issuedStops) return;
       const isRelease = payload.command === 'release';
       const motion = isRelease ? undefined : await toMotion(payload);
@@ -243,7 +245,7 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
 
   /** Repeats until the robot answers. A refused stop is tried with the next way: /stop only exists in newer robots. */
   async function stop(issued: number) {
-    await initStrict();
+    if (!isStrictReady()) await initStrict();
     const stopMotions = callStrict<Motion[]>({ op: 'stops', position: last });
     const ways: [string, Motion?][] = stopMotions.map((motion) => ['/move', motion]);
     ways.splice(hasStop === false ? ways.length : 0, 0, ['/stop']);

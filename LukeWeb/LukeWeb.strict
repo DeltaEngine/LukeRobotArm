@@ -7,6 +7,12 @@ constant TokenKey = "hasToken"
 constant TrueText = "true"
 constant FalseText = "false"
 constant HostKey = "host"
+constant RawKey = "raw"
+constant ErrorKey = "error"
+constant MoneyOp = "money"
+constant BandOp = "affordableBand"
+constant CatalogKey = "catalog"
+constant PriceOp = "priceOf"
 Handle(line Text) Text
 	LukeWeb.Handle("{\"op\":\"isStop\",\"payload\":{\"command\":\"stop\"}}") is TrueText
 	LukeWeb.Handle("{\"op\":\"parseRaw\",\"raw\":\"home\"}") is "{\"command\":\"home\"}"
@@ -33,14 +39,30 @@ HandleOther(op Text, json Json) Text
 	LukeWeb.HandleOther("parseRaw", Json("{\"raw\":\"home\"}")) is "{\"command\":\"home\"}"
 	LukeWeb.HandleOther("isLukeHost", Json("{\"host\":\"Luke-A1B2C3.local\"}")) is TrueText
 	if op is "parseRaw"
-		return RobotControl.ParseRaw(json("raw") to Text)
+		return RobotControl.ParseRaw(json(RawKey) to Text)
 	if op is "isLukeHost"
 		return Discovery.IsLukeHost(json(HostKey) to Text) then TrueText else FalseText
 	if op is "discoveryHosts"
 		return Discovery.CandidateHosts(json("savedHost") to Text)
 	if op is "validateIdentity"
 		return Discovery.IsValidIdentity(json("robot"), json(HostKey) to Text) then TrueText else FalseText
-	JsonWriter.Object.With("error", op).text
+	HandleShop(op, json)
+HandleShop(op Text, json Json) Text
+	LukeWeb.HandleShop(MoneyOp, Json("{\"amount\":249}")) is "\"$249\""
+	if op is "catalogSeed"
+		return Catalog.SeedCatalog.text
+	if op is MoneyOp
+		return JsonWriter.Object.Quote(Catalog.Money(json("amount") to Number))
+	op is BandOp then JsonWriter.Object.Quote(Catalog.AffordableBand(json(CatalogKey))) else HandleShopMore(op, json)
+HandleShopMore(op Text, json Json) Text
+	LukeWeb.HandleShopMore("normalizePrices", Json("{\"raw\":null}")) is "null"
+	if op is "normalizePrices"
+		return Catalog.NormalizePrices(json(RawKey))
+	if op is "normalizeJoints"
+		return Catalog.NormalizeJoints(json("list"))
+	if op is "normalizeCatalog"
+		return Catalog.NormalizeCatalog(json(RawKey))
+	op is PriceOp then ShopPrice.Quote(json("state"), json("prices")) else JsonWriter.Object.With(ErrorKey, op).text
 HandlePose(op Text, json Json) Text
 	LukeWeb.HandlePose("stops", Json("{\"position\":null}")).IndexOf("Stop") > 0
 	pos = json(PosKey)

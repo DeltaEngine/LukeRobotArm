@@ -1,0 +1,183 @@
+constant Minus = Character(8722)
+constant MiniName = "mini"
+constant ProName = "pro"
+constant PlusMoney = " +$"
+constant MinusMoney = " " + Minus + "$"
+constant IncludedSuffix = " included"
+constant ModelsKey = "models"
+constant AddonsKey = "addons"
+constant CustomKey = "custom"
+constant CustomColorKey = "customColor"
+constant CameraKey = "camera"
+constant GamepadKey = "gamepad"
+constant KitKey = "kit"
+constant Finger2Key = "finger2"
+constant Finger3Key = "finger3"
+constant SecondGripperKey = "secondGripper"
+constant DofKey = "dof"
+constant RotateKey = "rotate"
+constant Dof4Key = "dof4"
+constant Dof4Value = "4dof"
+constant ReachKey = "reach"
+constant HeightKey = "height"
+constant ConveyorKey = "conveyor"
+constant Col700Key = "column700"
+constant Col1000Key = "column1000"
+constant ChessKey = "chess"
+constant LudoKey = "ludo"
+constant EduKey = "educational"
+constant Height700 = 700
+constant Height1000 = 1000
+constant KitEntries = ((ChessKey, "Chess kit"), (LudoKey, "Ludo kit"), (EduKey, "Educational kit"))
+constant SamplePrices = Json(Catalog.SeedPrices.text)
+constant BareProState = Json("{\"model\":\"pro\",\"finger2\":false,\"finger3\":true,\"dof\":\"simple\"}")
+Quote(state Json, prices Json) Text
+	ShopPrice.Quote(Json("{\"model\":\"mini\",\"finger3\":true}"), SamplePrices).IndexOf("249") > 0
+	ShopPrice.Quote(BareProState, SamplePrices).IndexOf("742") > 0
+	addons = prices(AddonsKey).text.Trim is "" then SamplePrices(AddonsKey) else prices(AddonsKey)
+	models = prices(ModelsKey).text.Trim is "" then SamplePrices(ModelsKey) else prices(ModelsKey)
+	model = state("model") to Text
+	base = models(model) to Number
+	all = BaseLines(state, addons, model, base) + GripLines(state, addons, model) + AddonLines(state, addons, model)
+	BuildResult(base + TotalDelta(state, addons, model), all, FreeKit(state, model))
+ModelLabel(model Text) Text
+	ShopPrice.ModelLabel(MiniName) is "Mini" and ShopPrice.ModelLabel(ProName) is "Pro"
+	model is MiniName then "Mini" else (model is ProName then "Pro" else "Standard")
+FreeKit(state Json, model Text) Text
+	ShopPrice.FreeKit(Json("{\"chess\":true}"), ProName) is ChessKey
+	ShopPrice.FreeKit(Json("{}"), ProName) is ""
+	if model is not ProName
+		return ""
+	for KitEntries
+		if state(value.Key).IsTrue
+			return value.Key
+	""
+BaseLines(state Json, addons Json, model Text, base Number) Texts
+	ShopPrice.BaseLines(Json("{\"custom\":true}"), SamplePrices(AddonsKey), MiniName, 249).Length is 2
+	mutable lines = List(Text) + ("Luke " + ModelLabel(model) + " " + Catalog.Money(base))
+	if model is MiniName and state(CustomKey).IsTrue
+		lines = lines + ("Custom color" + PlusMoney + (addons(CustomColorKey) to Number))
+	else if model is ProName and state(CustomKey).IsTrue
+		lines = lines + "Custom colors included"
+	head = model is MiniName then lines else lines + MediaLines(state, addons, model)
+	head + KitLines(state, addons, model)
+MediaLines(state Json, addons Json, model Text) Texts
+	ShopPrice.MediaLines(Json("{\"camera\":true}"), SamplePrices(AddonsKey), "standard").Length is 1
+	mutable lines = List(Text)
+	cam = addons(CameraKey) to Number
+	pad = addons(GamepadKey) to Number
+	if model is ProName
+		lines = lines + (state(CameraKey).IsTrue then "Camera included" else "No camera" + MinusMoney + cam)
+		lines = lines + (state(GamepadKey).IsTrue then "Gamepad included" else "No gamepad" + MinusMoney + pad)
+	else
+		if state(CameraKey).IsTrue
+			lines = lines + ("Camera" + PlusMoney + cam)
+		if state(GamepadKey).IsTrue
+			lines = lines + ("Gamepad" + PlusMoney + pad)
+	lines
+KitLines(state Json, addons Json, model Text) Texts
+	ShopPrice.KitLines(Json("{\"chess\":true}"), SamplePrices(AddonsKey), ProName) is "Chess kit included"
+	kit = addons(KitKey) to Number
+	free = FreeKit(state, model)
+	mutable lines = List(Text)
+	if model is ProName and free is ""
+		lines = lines + ("No kit" + MinusMoney + kit)
+	for KitEntries
+		if state(value.Key).IsTrue
+			lines = lines + (free is value.Key then value.Value + IncludedSuffix else value.Value + PlusMoney + kit)
+	lines
+GripLines(state Json, addons Json, model Text) Texts
+	ShopPrice.GripLines(Json("{\"finger2\":true,\"finger3\":true}"), SamplePrices(AddonsKey), ProName).Length is 2
+	f2 = state(Finger2Key).IsTrue
+	f3 = state(Finger3Key).IsTrue
+	first = f2 and f3 then "2- and 3-finger grippers" + PlusMoney + addons(SecondGripperKey) to Number else (
+		f2 then "2-finger gripper" else "3-finger gripper"
+	)
+	list = List(Text) + first
+	f3 then list + Finger3Line(state(DofKey) to Text, addons, model) else (
+		model is ProName then list + ("No 3-finger gripper" + MinusMoney + (addons(Dof4Key) to Number)) else list
+	)
+Finger3Line(dof Text, addons Json, model Text) Text
+	ShopPrice.Finger3Line(RotateKey, SamplePrices(AddonsKey), ProName).IndexOf("instead") > 0
+	d4 = addons(Dof4Key) to Number
+	rot = addons(RotateKey) to Number
+	if dof is RotateKey
+		proPart = model is ProName then " (instead of 4 DoF" + MinusMoney + d4 + ")" else ""
+		return "Grab + rotation" + PlusMoney + rot + proPart
+	if dof is Dof4Value
+		return model is ProName then "4 DoF gripper included" else "4 DoF gripper" + PlusMoney + d4
+	model is ProName then "Simple gripper" + MinusMoney + d4 else "Simple 3-finger gripper"
+AddonLines(state Json, addons Json, model Text) Texts
+	ShopPrice.AddonLines(Json("{\"reach\":true,\"height\":700}"), SamplePrices(AddonsKey), "standard").Length is 2
+	mutable lines = List(Text)
+	if model is MiniName
+		return lines
+	if state(ReachKey).IsTrue
+		lines = lines + ("Extended reach" + PlusMoney + (addons(ReachKey) to Number))
+	colLine = ColumnLine(HeightOf(state), addons)
+	if colLine is not ""
+		lines = lines + colLine
+	if state(ConveyorKey).IsTrue
+		lines = lines + ("Conveyor belt" + PlusMoney + (addons(ConveyorKey) to Number))
+	lines
+HeightOf(state Json) Number
+	ShopPrice.HeightOf(Json("{\"height\":700}")) is 700 and ShopPrice.HeightOf(BareProState) is 0
+	Catalog.IsJsonNumber(state(HeightKey)) then state(HeightKey) to Number else 0
+ColumnLine(height Number, addons Json) Text
+	ShopPrice.ColumnLine(700, SamplePrices(AddonsKey)) is "700mm column +$99"
+	if height is Height700
+		return "700mm column" + PlusMoney + (addons(Col700Key) to Number)
+	height is Height1000 then "1000mm column" + PlusMoney + addons(Col1000Key) to Number else ""
+TotalDelta(state Json, addons Json, model Text) Number
+	ShopPrice.TotalDelta(BareProState, SamplePrices(AddonsKey), ProName) is -157
+	baseDelta = MediaDelta(state, addons, model) + KitDelta(state, addons, model)
+	baseDelta + GripDelta(state, addons, model) + ExtraDelta(state, addons, model)
+MediaDelta(state Json, addons Json, model Text) Number
+	ShopPrice.MediaDelta(Json("{\"custom\":true}"), SamplePrices(AddonsKey), MiniName) is 29
+	if model is MiniName
+		return state(CustomKey).IsTrue then addons(CustomColorKey) to Number else 0
+	cam = addons(CameraKey) to Number
+	pad = addons(GamepadKey) to Number
+	camD = model is ProName then (state(CameraKey).IsTrue then 0 else -cam) else (
+		state(CameraKey).IsTrue then cam else 0
+	)
+	padD = model is ProName then (state(GamepadKey).IsTrue then 0 else -pad) else (
+		state(GamepadKey).IsTrue then pad else 0
+	)
+	camD + padD
+KitDelta(state Json, addons Json, model Text) Number
+	ShopPrice.KitDelta(Json("{\"chess\":true,\"ludo\":true}"), SamplePrices(AddonsKey), ProName) is 19
+	mutable count = 0
+	for KitEntries
+		if state(value.Key).IsTrue
+			count = count + 1
+	kit = addons(KitKey) to Number
+	model is ProName then (count is 0 then -kit else (count - 1) * kit) else count * kit
+GripDelta(state Json, addons Json, model Text) Number
+	ShopPrice.GripDelta(BareProState, SamplePrices(AddonsKey), ProName) is -99
+	f2 = state(Finger2Key).IsTrue
+	f3 = state(Finger3Key).IsTrue
+	second = f2 and f3 then addons(SecondGripperKey) to Number else 0
+	d4 = addons(Dof4Key) to Number
+	dof = state(DofKey) to Text
+	if f3 is false
+		return second + (model is ProName then -d4 else 0)
+	if dof is RotateKey
+		return second + (addons(RotateKey) to Number) - (model is ProName then d4 else 0)
+	second + (dof is Dof4Value then (model is ProName then 0 else d4) else (model is ProName then -d4 else 0))
+ExtraDelta(state Json, addons Json, model Text) Number
+	ShopPrice.ExtraDelta(Json("{\"reach\":true,\"height\":1000}"), SamplePrices(AddonsKey), ProName) is 348
+	if model is MiniName
+		return 0
+	height = HeightOf(state)
+	col = height is Height700 then addons(Col700Key) to Number else (
+		height is Height1000 then addons(Col1000Key) to Number else 0
+	)
+	reach = state(ReachKey).IsTrue then addons(ReachKey) to Number else 0
+	col + reach + (state(ConveyorKey).IsTrue then addons(ConveyorKey) to Number else 0)
+BuildResult(total Number, lines Texts, free Text) Text
+	ShopPrice.BuildResult(249, List(Text) + "A", "").IndexOf("249") > 0
+	mutable list = JsonWriter.Array
+	for lines
+		list = list.With(value)
+	JsonWriter.Object.With("n", total).With("lines", list).With("free", free).text
