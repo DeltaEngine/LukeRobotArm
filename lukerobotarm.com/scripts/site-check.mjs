@@ -126,6 +126,17 @@ try {
 
   if (hasStrict) {
     const before = failures.length;
+    // A robot that takes every connection and keeps what it is sent: the Stop of the failure message has to reach it.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.sentToRobot = [];
+      window.WebSocket = class {
+        static OPEN = 1;
+        readyState = 0;
+        constructor() { setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 50); }
+        send(data) { window.sentToRobot.push(data); }
+        close() { this.readyState = 3; this.onclose?.(); }
+      };` });
+    const stopsSent = async () => (await page(`window.sentToRobot.filter((data) => data === '{"command":"stop"}').length`));
+    const pressStop = async () => { await page(`document.querySelector('#stopRobotBtn')?.click()`); await wait(400); };
     for (const lost of ['LukeWeb.wasm', 'LukeWeb.js']) {
       await send('Network.setBlockedURLs', { urls: [`*/strict/${lost}`] });
       for (const hash of ['overview', 'shop', 'connect', 'luke-step-3']) {
@@ -133,15 +144,27 @@ try {
         if (!/did not load completely/.test(seen.text)) failures.push(`without ${lost} #${hash} shows "${seen.text.slice(0, 80)}" after ${seen.shownAfter} ms, not the message`);
         if (!(await page(`Boolean(document.querySelector('#reloadBtn'))`))) failures.push(`without ${lost} #${hash} has no button to load again`);
         if (seen.shownAfter > 5000) failures.push(`without ${lost} #${hash} said so only after ${seen.shownAfter} ms`);
+        if (hash !== 'connect' && (await page(`document.querySelector('#stopRow')?.hidden`)) !== true) failures.push(`without ${lost} #${hash} offers to stop a robot nobody asked for`);
       }
       await keepPicture(`without-${lost}`);
       // The menu must not die with it.
       await page(`document.querySelector('#shopBtn')?.click()`);
       await wait(300);
       if (!(await page(`document.querySelector('.content')?.innerText.includes('did not load completely')`))) failures.push(`without ${lost} a tap on Shop does not show the message`);
+      // The page with the Stop button is gone, so the message has one: it connects to the last robot, then to the open connection.
+      await visit('connect', screens.phone, 40_000);
+      await pressStop();
+      if ((await stopsSent()) !== 1) failures.push(`without ${lost} the Stop on #connect sent ${await page('JSON.stringify(window.sentToRobot)')}`);
+      await pressStop();
+      if ((await stopsSent()) !== 2) failures.push(`without ${lost} a second Stop on #connect was not sent at once`);
+      await page(`document.querySelector('#shopBtn')?.click()`);
+      await wait(300);
+      await pressStop();
+      if ((await stopsSent()) !== 3) failures.push(`without ${lost} and a robot connected, the message on Shop has no working Stop`);
+      await keepPicture(`without-${lost}-stop`);
     }
     await send('Network.setBlockedURLs', { urls: [] });
-    if (failures.length === before) console.log('without LukeWeb.wasm or LukeWeb.js: message and button on every page tried');
+    if (failures.length === before) console.log('without LukeWeb.wasm or LukeWeb.js: message, button to load again and a Stop that reaches the robot');
   }
   socket.close();
 } finally {

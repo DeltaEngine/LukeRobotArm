@@ -2,6 +2,7 @@ import './style.css';
 import './install';
 import { loadCatalog } from './catalog';
 import { initStrict } from './strictBridge';
+import { connect, getHost, isConnected, onStatus, sendCommand } from './robot';
 import Overview from './pages/Overview';
 import Control from './pages/Control';
 import Voice from './pages/Voice';
@@ -55,14 +56,36 @@ function setActiveButton(page: string) {
   });
 }
 
-/** The pages are built with the logic in the WASM. When it is missing or fails, say so: never an empty page. */
-function showFailure(error: unknown) {
+/** Stops the robot in use, or else the one this browser talked to last. Nothing here asks the WASM. */
+function stopRobot(note: HTMLElement) {
+  const silent = `The robot at ${getHost()} does not answer.`;
+  const stop = () => (note.textContent = sendCommand('stop') ? 'Stop sent.' : silent);
+  if (isConnected()) return void stop();
+  connect(getHost());
+  let off = () => {};
+  off = onStatus((status) => {
+    if (status === 'connecting') return;
+    queueMicrotask(off);
+    if (status === 'connected') stop();
+    else note.textContent = silent;
+  });
+}
+
+/**
+ * The pages are built with the logic in the WASM. When it is missing or fails, say so: never an empty page.
+ * The page with the Stop button is gone then, so a robot in use or asked for (`wanted`) gets a Stop here.
+ */
+function showFailure(error: unknown, wanted = '') {
   if (!content) return;
   console.error(error);
   content.innerHTML = `<section class="content-section"><h2>This page did not load completely</h2>
     <p class="lead">A part of the site could not be loaded. Please check your connection and load the page again.</p>
-    <p><button type="button" class="btn-primary" id="reloadBtn">Load again</button></p><p id="failureDetail"></p></section>`;
+    <p><button type="button" class="btn-primary" id="reloadBtn">Load again</button></p>
+    <p id="stopRow"><button type="button" class="btn-stop" id="stopRobotBtn">■ Stop the robot</button> <span id="stopNote"></span></p>
+    <p id="failureDetail"></p></section>`;
   content.querySelector('#reloadBtn')?.addEventListener('click', () => location.reload());
+  content.querySelector<HTMLElement>('#stopRow')!.hidden = !isConnected() && (hashAliases[wanted] ?? wanted) !== 'connect';
+  content.querySelector('#stopRobotBtn')?.addEventListener('click', () => stopRobot(content.querySelector('#stopNote')!));
   content.querySelector('#failureDetail')!.textContent = error instanceof Error ? error.message : String(error);
 }
 
@@ -70,7 +93,7 @@ function showPage(raw: string) {
   try {
     buildPage(raw);
   } catch (error) {
-    showFailure(error);
+    showFailure(error, raw);
   }
 }
 
@@ -106,7 +129,8 @@ function buildPage(raw: string) {
 
 menuButtons.forEach((btnId) => {
   document.getElementById(btnId)?.addEventListener('click', () => {
-    void initStrict().then(() => showPage(btnId.replace('Btn', '').toLowerCase()), showFailure);
+    const page = btnId.replace('Btn', '').toLowerCase();
+    void initStrict().then(() => showPage(page), (error) => showFailure(error, page));
   });
 });
 
@@ -140,7 +164,7 @@ window.addEventListener('hashchange', () => {
       return;
     }
   } catch (error) {
-    showFailure(error);
+    showFailure(error, raw);
     return;
   }
   showPage(raw);
