@@ -1,0 +1,20 @@
+has results Json
+constant TranscriptKey = "transcript"
+constant FinalKey = "isFinal"
+constant SamplePair = Json("[{\"transcript\":\"Hi \",\"isFinal\":false},{\"transcript\":\"Home\",\"isFinal\":true}]")
+JoinParts(wantFinal Boolean) Text
+	VoiceCommand(SamplePair).JoinParts(true) is "Home"
+	VoiceCommand(SamplePair).JoinParts(false) is "Hi "
+	mutable combined = ""
+	for results.Elements
+		if value(FinalKey).IsTrue is wantFinal
+			combined = combined + (value(TranscriptKey) to Text)
+	combined
+Parse Text
+	Json(VoiceCommand(Json("[{\"transcript\":\"  STOP \",\"isFinal\":true}]")).Parse)("command") to Text is "stop"
+	Json(VoiceCommand(Json("[{\"transcript\":\"wait\",\"isFinal\":false}]")).Parse)("hasInterim").IsTrue
+	interim = JoinParts(false)
+	finalText = JoinParts(true)
+	hasFinal = finalText is not ""
+	head = JsonWriter.Object.With("interim", interim).With("hasInterim", interim is not "")
+	head.With("command", hasFinal then finalText.Trim.Lower else "").With("hasFinal", hasFinal).text

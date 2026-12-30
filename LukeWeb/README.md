@@ -12,4 +12,5 @@ Only the robot firmware knows the arm lengths (`/parameters`). No arm lengths ar
 | `Catalog` | catalog seed, price and joint normalization, currency formatting |
 | `ShopPrice` | shop configurator quote calculation and itemized breakdown lines |
 | `CameraDetection` | post-camera tag corner size, pinhole distance and pixel center offset |
+| `VoiceCommand` | speech-recognition interim/final joining and command normalization |
 | `LukeWeb` | JSON-line bridge (`Process.InputLine` / `logger.Log`) for the browser and parity tests |

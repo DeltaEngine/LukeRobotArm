@@ -1,8 +1,10 @@
 import html from './Voice.html?raw';
 import { isConnected, mountConnectionPanel, sendVoice, log } from '../robot';
+import { callStrict, initStrict, isStrictReady } from '../strictBridge.ts';
 import { loadPage } from './loadPage';
 
 export default function Voice() {
+  if (!isStrictReady()) void initStrict();
   const container = loadPage(html, 'page voice-page');
 
   const cleanup = mountConnectionPanel(container.querySelector('#voiceConnect') as HTMLElement);
@@ -49,19 +51,22 @@ export default function Voice() {
     };
 
     recognition.onresult = (event: any) => {
-      let interim = '';
-      let finalText = '';
+      const results: Array<{ transcript: string; isFinal: boolean }> = [];
       for (let i = event.resultIndex; i < event.results.length; i++) {
-        const piece = event.results[i][0].transcript;
-        if (event.results[i].isFinal) finalText += piece;
-        else interim += piece;
+        results.push({
+          transcript: event.results[i][0].transcript,
+          isFinal: Boolean(event.results[i].isFinal),
+        });
       }
-      if (interim) transcriptEl.textContent = interim;
-      if (finalText) {
-        const command = finalText.trim().toLowerCase();
-        transcriptEl.textContent = command;
-        log('Voice: ' + command);
-        sendVoice(command);
+      const parsed = callStrict<{ interim: string; hasInterim: boolean; command: string; hasFinal: boolean }>({
+        op: 'voiceCommand',
+        results,
+      });
+      if (parsed.hasInterim) transcriptEl.textContent = parsed.interim;
+      if (parsed.hasFinal) {
+        transcriptEl.textContent = parsed.command;
+        log('Voice: ' + parsed.command);
+        sendVoice(parsed.command);
       }
     };
 
