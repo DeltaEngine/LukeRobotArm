@@ -97,11 +97,10 @@ const { catalog } = await readCatalog();
 cases.push({ req: { op: 'seedCatalog' }, exp: catalog });
 
 const stdinText = cases.map((c) => JSON.stringify(c.req)).join('\n') + '\n';
-const run = spawnSync('python', [
-  'C:\\code\\GitHub\\strict-lang\\DeltaEngine\\Platform\\MemoryLimit.py',
-  '16',
-  exePath,
-], {
+// The Strict repository lies beside the folder of this one. A quarter of a GB is a limit the server can reach.
+const memoryLimit = resolve('../../../strict-lang/DeltaEngine/Platform/MemoryLimit.py');
+assert.ok(existsSync(memoryLimit), `Missing ${memoryLimit}`);
+const run = spawnSync('python', [memoryLimit, '0.25', exePath], {
   input: stdinText,
   encoding: 'utf8',
   env: { ...process.env, LUKE_PARITY: '1', LUKE_CHAT_PROMPT_FILE: resolve('./src/assembly/luke-assembly-prompt.ts') },
@@ -121,11 +120,7 @@ for (let i = 0; i < cases.length; i++) {
 
 // 4. Live HTTP server verification on alternate port 8788 (leaves 8787 untouched)
 const testPort = 8788;
-const serverProc = spawn('python', [
-  'C:\\code\\GitHub\\strict-lang\\DeltaEngine\\Platform\\MemoryLimit.py',
-  '16',
-  exePath,
-], {
+const serverProc = spawn('python', [memoryLimit, '0.25', exePath], {
   cwd: resolve('..'),
   env: {
     ...process.env,

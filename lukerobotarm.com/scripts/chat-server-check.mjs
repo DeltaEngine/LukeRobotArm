@@ -10,9 +10,11 @@ import { handleLukeRequest } from '../server/luke-chat.mjs';
 
 const PORT = 8788;
 const KEY = 'CHECK-KEY-0123456789-0123456789-01234';
-const MEMORY_LIMIT = 'C:\\code\\GitHub\\strict-lang\\DeltaEngine\\Platform\\MemoryLimit.py';
+// The Strict repository lies beside the folder of this one.
+const MEMORY_LIMIT = resolve(import.meta.dirname, '../../../../strict-lang/DeltaEngine/Platform/MemoryLimit.py');
 const exe = resolve(import.meta.dirname, '../../LukeChat/LukeChat.exe');
 assert.ok(existsSync(exe), `Missing ${exe}, build it with: strict build LukeChat/LukeChat.strict`);
+assert.ok(existsSync(MEMORY_LIMIT), `Missing ${MEMORY_LIMIT}`);
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // The token service: answers what `plan` says call by call, else a new token. Keeps what it was asked.

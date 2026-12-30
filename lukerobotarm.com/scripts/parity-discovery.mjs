@@ -85,4 +85,31 @@ for (let i = 0; i < 600; i++) {
   eq(call({ op: 'validateIdentity', robot, host: qHost }), oldValidateIdentity(robot, qHost), `identity ${i}`);
 }
 
+// Edges: names and addresses that only look right. A wrong "yes" here lets the page talk to a stranger.
+const names = ['Luke-a1b2c3.local', 'LUKE-A1B2C3.LOCAL', 'luke-A1b2C3.Local', 'Luke-a1b2c3.local.', ' Luke-a1b2c3.local', 'Luke-a1b2c3.local ', 'Luke-a1b2c3.local\n',
+  '\nLuke-a1b2c3.local', 'Luke-a1b2c3.local\u0000', 'Luke-a1b2c.local', 'Luke-a1b2c3d.local', 'Luke-a1b2cg.local', 'Luke-a1b2c3.locale', 'Luke-a1b2c3-local',
+  'Luke-a1b2c3xlocal', 'Luke_a1b2c3.local', 'Luke-a1b2c3.local:80', 'Luke-a1b2c3.local/x', 'user@Luke-a1b2c3.local', 'http://Luke-a1b2c3.local', 'Luke-a1b2c3.local#',
+  'Luke-a1b2c3.local?x', 'Lu\u212Ae-a1b2c3.local', 'Luke-\uFF411b2c3.local', 'Luke-a1b2c3.loca\u0131', 'Luke-a1b2c3.\u0130ocal', 'Lu\u017Fe-a1b2c3.local', `Luke-a1b2c3.local${'x'.repeat(1000)}`,
+  'Luke-a1b2c3.local\r', 'Luke-a1b2c3.local\t', 'Luke-ａ１ｂ２ｃ３.local', 'Luke-a1b2c3。local', 'luke.local', 'LUKE.LOCAL', 'luke.local.', ' luke.local', '', ' ', '.', 'local', 'null', 'undefined'];
+const addresses = ['10.0.0.1', '10.0.0.0', '10.255.255.255', '10.0.0.256', '10.0.0', '10.0.0.1.1', '10.0.0.', '.10.0.0.1', '10..0.1', '010.0.0.1', '10.00.0.1', '10.0.0.01',
+  '10.0.0.1 ', ' 10.0.0.1', '10.0.0.+1', '10.0.0.-1', '10.0.0.1e0', '10.0.0.0x1', '10.0.0.\u0661', '\uFF11\uFF10.0.0.1', '172.15.0.1', '172.16.0.1', '172.31.255.255', '172.32.0.1',
+  '192.168.0.1', '192.169.0.1', '192.167.1.1', '11.0.0.1', '9.0.0.1', '127.0.0.1', '169.254.1.1', '0.0.0.0', '255.255.255.255', '192.168.1.1:80', '192.168.1.1/24', '[::1]',
+  '::ffff:10.0.0.1', '10.0.0.1000', '1e1.0.0.1', '10.0.0.1\n', '192.168.1', '3232235777', '0xC0.0xA8.1.1', '192.168.1.1.', '192.168.1.1,10.0.0.1', '10.0.0.1\u0000', '10.0.0.999', '10.0.0.0255'];
+for (const host of [...names, ...addresses]) {
+  eq(call({ op: 'isLukeHost', host }), oldIsLukeHostname(host), `isLukeHost ${JSON.stringify(host)}`);
+  eq(call({ op: 'discoveryHosts', savedHost: host }), oldCandidateHosts(host), `hosts ${JSON.stringify(host)}`);
+}
+const robot = { type: 'luke-robot', version: 1, id: 'Luke-a1b2c3', host: 'Luke-a1b2c3.local', ip: '192.168.1.20', ready: true };
+const robots = [robot, { ...robot, extra: { deep: [1] } }, [robot], 'luke-robot', 7, true, { ...robot, type: 'Luke-Robot' }, { ...robot, type: null }, { ...robot, version: 1.5 },
+  { ...robot, version: true }, { ...robot, version: null }, { ...robot, version: [1] }, { ...robot, id: 'LUKE-A1B2C3' }, { ...robot, id: 'Luke-a1b2c3 ' }, { ...robot, id: null },
+  { ...robot, id: ['Luke-a1b2c3'] }, { ...robot, id: 'Luke-a1b2c3', host: 'LUKE-A1B2C3.LOCAL' }, { ...robot, host: 'Luke-a1b2c3.local.' }, { ...robot, host: 'Luke-a1b2c4.local' },
+  { ...robot, host: null }, { ...robot, host: 7 }, { ...robot, ready: false }, { ...robot, ready: 0 }, { ...robot, ready: 1 }, { ...robot, ready: null }, { ...robot, ready: 'false' },
+  ...addresses.map((ip) => ({ ...robot, ip })), { ...robot, ip: null }, { ...robot, ip: 3232235777 }, { ...robot, ip: ['10.0.0.1'] },
+  ...['type', 'version', 'id', 'host', 'ip', 'ready'].map((field) => { const { [field]: left, ...rest } = robot; return rest; })];
+for (const answer of robots) {
+  for (const host of ['luke.local', 'Luke-a1b2c3.local', 'LUKE-A1B2C3.LOCAL', 'Luke-ffffff.local', '192.168.1.20', '', 'evil.test']) {
+    eq(call({ op: 'validateIdentity', robot: answer, host }), oldValidateIdentity(answer, host), `identity ${JSON.stringify(answer)} asked at ${host}`);
+  }
+}
+
 console.log(`discovery parity ok (${count} comparisons)`);

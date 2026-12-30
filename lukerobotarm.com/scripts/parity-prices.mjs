@@ -92,4 +92,65 @@ for (let c = 0; c < 150; c++) {
   eq(call({ op: 'normalizeCatalog', raw: cat }), normalizeCatalog(cat), `normCatalog ${c}`);
 }
 
+// 3. Every configuration there is, none left out, with price tables whose amounts are all different (one with zeros).
+const tables = [
+  SEED.prices,
+  { models: { mini: 211, standard: 463, pro: 857 }, addons: { customColor: 3, camera: 5, gamepad: 7, secondGripper: 11, rotate: 13, dof4: 17, kit: 19, reach: 23, column700: 29, column1000: 31, conveyor: 37 } },
+  { models: { mini: 0, standard: 100000, pro: 1 }, addons: { customColor: 0, camera: 100000, gamepad: 0, secondGripper: 1, rotate: 0, dof4: 2, kit: 0, reach: 4, column700: 0, column1000: 8, conveyor: 0 } },
+];
+const either = [false, true];
+for (const prices of tables) for (const model of models) for (const custom of either) for (const camera of either) for (const gamepad of either) {
+  for (const finger2 of either) for (const finger3 of either) for (const dof of dofs) for (const chess of either) for (const ludo of either) {
+    for (const educational of either) for (const reach of either) for (const height of heights) for (const conveyor of either) {
+      const state = { model, custom, camera, gamepad, finger2, finger3, dof, chess, ludo, educational, reach, height, conveyor };
+      eq(call({ op: 'priceOf', state, prices }), priceOf(state, prices), `priceOf ${JSON.stringify(state)}`);
+    }
+  }
+}
+// Values the shop page never sets: the same as the old code where that gave a price, and an error instead of a price with "undefined" in it.
+const usual = { model: 'standard', custom: false, camera: true, gamepad: false, finger2: false, finger3: true, dof: 'rotate', chess: true, ludo: false, educational: false, reach: true, height: 700, conveyor: true };
+for (const changed of [{ height: 600 }, { height: 0 }, { dof: 'other' }, { extra: 1 }, { dof: '' }]) {
+  const state = { ...usual, ...changed };
+  eq(call({ op: 'priceOf', state, prices: SEED.prices }), priceOf(state, SEED.prices), `priceOf ${JSON.stringify(changed)}`);
+}
+for (const changed of [{ model: 'none' }, { model: '' }, { model: null }, { model: 'Mini' }, { model: 7 }]) {
+  assert.match(JSON.stringify(priceOf({ ...usual, ...changed }, SEED.prices)), /undefined|null/, 'the old code gave a price');
+  assert.throws(() => call({ op: 'priceOf', state: { ...usual, ...changed }, prices: SEED.prices }), /Strict priceOf/, JSON.stringify(changed));
+  count++;
+}
+// Strict writes numbers from 9e15 on and below 0.0001 with an exponent (1e16, 1e-05), JavaScript later and as 1e+21 and 1e-7.
+// As JSON they are the same numbers. No amount on the site gets there: a price is a whole number up to 100000.
+for (const amount of [0, 1, 249, -5, 1.5, 0.1 + 0.2, 1234567.891, 999999999999999, 0.0001, 100000, -0.5]) {
+  eq(call({ op: 'money', amount }), money(amount), `money ${amount}`);
+  const catalog = { prices: { models: { mini: amount, standard: 499, pro: 899 } } };
+  eq(call({ op: 'affordableBand', catalog }), affordableBand(catalog), `band ${amount}`);
+}
+
+// 4. What a broken or hostile /api/catalog could send: the same verdict on every value, the seed wins on the same ones.
+const good = SEED.prices;
+const priced = (models, addons) => ({ models: { ...good.models, ...models }, addons: { ...good.addons, ...addons } });
+const { conveyor: left, ...withoutOne } = good.addons;
+const wrongAmounts = [0, 1, 100000, 100001, -1, 249.5, '249', null, true, false, 1e21, -0, [249], { n: 249 }, '', 0.9999999999999999, 99999.99999999999];
+const rawPrices = [null, 0, 7, 'prices', true, [], {}, { models: good.models }, { addons: good.addons }, { models: null, addons: good.addons }, { models: [], addons: [] },
+  { models: good.models, addons: withoutOne }, { models: { mini: 1, standard: 2 }, addons: good.addons }, priced({ extra: 5 }, { other: 6 }), [good],
+  ...wrongAmounts.flatMap((amount) => [priced({ mini: amount }), priced({ pro: amount }), priced({}, { camera: amount }), priced({}, { conveyor: amount })])];
+// What the old code returns goes through JSON as the answer of Strict does: -0 arrives as 0 on both ways.
+const sent = (value) => JSON.parse(JSON.stringify(value));
+for (const raw of rawPrices) eq(call({ op: 'normalizePrices', raw }), sent(normalizePrices(raw)), `prices ${JSON.stringify(raw)}`);
+const joint = (changed) => ({ id: 'j1', label: 'Base', min: -180, max: 180, value: 0, ...changed });
+const many = (length) => Array.from({ length }, (unused, index) => joint({ id: `j${index}` }));
+const rawJoints = [null, {}, 'x', 7, [], [joint()], many(12), many(13), [null], [7], ['j1'], [[]], [joint(), null], [joint(), joint()],
+  ...[{ id: '' }, { id: 7 }, { id: null }, { id: ['j1'] }, { label: '' }, { label: 5 }, { label: null }, { label: 'Grüße "🤖" <b>\\ \n' }, { id: 'ä"\\' },
+    { min: 180 }, { min: 180.0001 }, { min: 179.9999 }, { min: -5000, max: 5000 }, { min: -5000, max: 5000.5 }, { min: -1e21, max: 1e21 },
+    { value: -180 }, { value: 180 }, { value: 180.5 }, { value: -181 }, { min: '0' }, { max: null }, { value: true }, { value: '0' }, { value: null }, { min: [0] },
+    { extra: 1 }, { min: 0.1, max: 0.30000000000000004, value: 0.2 }, { min: -0, max: 1e-7, value: 0 }, { min: 0, max: 10000, value: 10000 }, { min: 0, max: 10000.000001, value: 1 },
+  ].map((changed) => [joint(changed)])];
+for (const list of rawJoints) eq(call({ op: 'normalizeJoints', list }), sent(normalizeJoints(list)), `joints ${JSON.stringify(list)}`);
+const control = { joints: [joint()] };
+for (const raw of [null, 0, 'x', [], {}, { prices: good }, { control }, { prices: good, control }, { prices: priced({ mini: -1 }), control }, { prices: good, control: null },
+  { prices: good, control: { joints: 'x' } }, { prices: null, control: { joints: [] } }, { prices: priced({ mini: '1' }), control: { joints: [joint({ id: '' })] } },
+  { prices: good, control, more: [1, 2] }, [{ prices: good, control }], { prices: [], control: [] }]) {
+  eq(call({ op: 'normalizeCatalog', raw }), sent(normalizeCatalog(raw)), `catalog ${JSON.stringify(raw)}`);
+}
+
 console.log(`prices parity ok (${count} comparisons)`);
