@@ -18,10 +18,19 @@ constant OkKey = "ok"
 constant LimKey = "lim"
 constant ReconnectKey = "reconnect"
 constant Empty = SessionLimits(Dictionary(Text, Numbers), Dictionary(Text, Numbers), Dictionary(Text, Number))
+constant ReleaseLimits = "{\"sessionMs\":2700000,\"userPerDay\":1,\"ipPerDay\":3,\"maxOutputTokens\":1024}"
+constant DebugLimits = "{\"sessionMs\":1800000,\"userPerDay\":20,\"ipPerDay\":50,\"maxOutputTokens\":2048}"
+constant Again = "\"reconnect\":true}"
+constant Fresh = "\"reconnect\":false}"
+constant Refusal = "{\"ok\":false,\"status\":429,\"error\":\""
+constant Once = Empty.Take("u1", "1", 1, false)
+constant OnceDebug = Empty.Take("u1", "1", 1, true)
+constant ThreeBlank = Empty.Take("a", "", 1, false).Take("b", "", 2, false).Take("c", "", 3, false)
+constant LongId = "1234567890123456789012345678901234567890123456789012345678901234567890"
 constant ThreeIpHits = Empty.CheckLimits("a", "9", 1, false).CheckLimits("b", "9", 2, false).CheckLimits("c", "9", 3, false)
 LimitsWriter(debug Boolean) JsonWriter
-	Json(SessionLimits.LimitsWriter(false).text)("maxOutputTokens") to Number is ReleaseTokens
-	Json(SessionLimits.LimitsWriter(true).text)("userPerDay") to Number is DebugUserDay
+	SessionLimits.LimitsWriter(false).text is ReleaseLimits
+	SessionLimits.LimitsWriter(true).text is DebugLimits
 	sessionMs = debug then DebugSessionMs else ReleaseSessionMs
 	userDay = debug then DebugUserDay else ReleaseUserDay
 	ipDay = debug then DebugIpDay else ReleaseIpDay
@@ -35,17 +44,25 @@ Prune(hits Numbers, now Number) Numbers
 			value
 ClipId(raw Text) Text
 	Empty.ClipId("abc") is "abc"
+	Empty.ClipId(LongId) is "1234567890123456789012345678901234567890123456789012345678901234"
 	raw.Length > MaxKeyLen then raw.Substring(0, MaxKeyLen) else raw
 GetHits(map Dictionary(Text, Numbers), key Text, now Number) Numbers
 	Empty.GetHits(Dictionary(("u", (5))), "u", 6) is (5)
 	key is in map then Prune(map(key), now) else List(Number)
 FailOutcome(status Number, reason Text, debug Boolean) SessionLimits
-	Empty.FailOutcome(BadStatus, "No", false).Reply.IndexOf("400") > 0
+	Empty.FailOutcome(LimitStatus, "No", false).Reply is Refusal + "No\",\"lim\":" + ReleaseLimits + "}"
+	Empty.FailOutcome(BadStatus, "No", true).Reply.EndsWith(",\"lim\":" + DebugLimits + "}")
 	base = JsonWriter.Object.With(OkKey, false).With("status", status).With("error", reason)
 	SessionLimits(users, ips, active, base.With(LimKey, LimitsWriter(debug)).text)
 Take(rawUserId Text, rawIp Text, now Number, debug Boolean) SessionLimits
-	Empty.Take("", "1.1.1.1", 1, false).Reply.IndexOf("Missing user id") > 0
-	Empty.Take("u1", "1.1.1.1", 1, false).Take("u1", "1.1.1.1", 2, false).Reply.IndexOf(ReconnectKey) > 0
+	Empty.Take("", "1.1.1.1", 1, false).Reply.StartsWith("{\"ok\":false,\"status\":400,\"error\":\"Missing user id\"")
+	Once.Take("u1", "1", 2700000, false).Reply is "{\"ok\":true,\"lim\":" + ReleaseLimits + "," + Again
+	Once.Take("u1", "1", 2700001, false).Reply.StartsWith(Refusal + "Luke can only start one session per day")
+	Once.Take("u1", "1", 2, false).Take("u1", "1", 2700001, false).Reply.EndsWith(Again)
+	OnceDebug.Take("u1", "1", 2, true).Take("u1", "1", 1800001, true).Reply.EndsWith(Again)
+	OnceDebug.Take("u1", "1", 2, true).Take("u1", "1", 1800002, true).Reply.EndsWith(Fresh)
+	ThreeBlank.Take("d", "unknown", 4, false).Reply.StartsWith(Refusal + "Too many")
+	ThreeBlank.Take("d", "8", 4, false).Reply.EndsWith(Fresh)
 	Empty.Take("u1", "1.1.1.1", 1, false).End("u1").Take("u1", "1.1.1.1", 3, false).Reply.IndexOf("one session") > 0
 	userId = ClipId(rawUserId)
 	if userId is ""
@@ -56,8 +73,13 @@ Take(rawUserId Text, rawIp Text, now Number, debug Boolean) SessionLimits
 		return SessionLimits(users, ips, active.set(userId, now + sessionMs), out)
 	CheckLimits(userId, ClipId(rawIp is "" then "unknown" else rawIp), now, debug)
 CheckLimits(userId Text, ip Text, now Number, debug Boolean) SessionLimits
-	ThreeIpHits.CheckLimits("d", "9", 4, false).Reply.IndexOf("Too many") > 0
-	Empty.CheckLimits("a", "9", 1, false).CheckLimits("a", "8", 2, false).Reply.IndexOf("one session") > 0
+	ThreeIpHits.CheckLimits("d", "9", 4, false).Reply.StartsWith(Refusal + "Too many Luke sessions from this network")
+	Empty.CheckLimits("a", "9", 1, false).CheckLimits("a", "8", 2, false).Reply.StartsWith(Refusal + "Luke can only")
+	Empty.CheckLimits("a", "9", 1, false).Reply is "{\"ok\":true,\"lim\":" + ReleaseLimits + "," + Fresh
+	Empty.CheckLimits("a", "9", 1, true).Take("a", "9", 1800000, true).Reply.EndsWith(Again)
+	Empty.CheckLimits("a", "9", 1, true).Take("a", "9", 1800001, true).Reply.EndsWith(Fresh)
+	Empty.CheckLimits("a", "9", 1, false).CheckLimits("a", "9", 86400000, false).Reply.StartsWith(Refusal)
+	Empty.CheckLimits("a", "9", 1, false).CheckLimits("a", "9", 86400001, false).Reply.EndsWith(Fresh)
 	userHits = GetHits(users, userId, now)
 	if userHits.Length >= (debug then DebugUserDay else ReleaseUserDay)
 		return FailOutcome(LimitStatus, "Luke can only start one session per day", debug)
@@ -69,7 +91,7 @@ CheckLimits(userId Text, ip Text, now Number, debug Boolean) SessionLimits
 	nextActive = active.set(userId, now + sessionMs)
 	SessionLimits(users.set(userId, userHits + now), ips.set(ip, ipHits + now), nextActive, out)
 End(rawUserId Text) SessionLimits
-	Empty.Take("u1", "1", 1, true).End("u1").Take("u1", "1", 2, true).Reply.IndexOf(ReconnectKey) > 0
-	userId = ClipId(rawUserId)
-	idIn = userId is in active
-	idIn then SessionLimits(users, ips, active.Remove(userId), "") else SessionLimits(users, ips, active, "")
+	OnceDebug.End("u1").Take("u1", "1", 2, true).Reply.EndsWith(Fresh)
+	OnceDebug.End("nobody").Take("u1", "1", 2, true).Reply.EndsWith(Again)
+	OnceDebug.End("u1").Reply is "" and Empty.End("nobody").Reply is ""
+	SessionLimits(users, ips, active.Remove(ClipId(rawUserId)), "")
