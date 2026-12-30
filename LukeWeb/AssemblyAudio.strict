@@ -1,0 +1,61 @@
+has samples Json
+constant Half = 0.5
+constant ByteSpan = 256
+constant FullWord = 65536
+constant PosScale = 32767
+constant NegScale = 32768
+Downsample(fromRate Number, toRate Number) Text
+	AssemblyAudio(Json("[1,2,3,4]")).Downsample(48000, 16000) is "[1]"
+	AssemblyAudio(Json("[0.5,-0.5]")).Downsample(16000, 16000) is "[0.5,-0.5]"
+	list = samples.Elements
+	if fromRate is toRate
+		return SameSamples(list)
+	ratio = fromRate / toRate
+	outLen = (list.Length / ratio).Floor
+	mutable arr = JsonWriter.Array
+	for Range(0, outLen)
+		idx = (value * ratio).Floor
+		arr = arr.With(idx < list.Length then list(idx) to Number else 0)
+	arr.text
+SameSamples(list Jsons) Text
+	AssemblyAudio(Json("[]")).SameSamples(Json("[1,2]").Elements) is "[1,2]"
+	mutable arr = JsonWriter.Array
+	for list
+		arr = arr.With(value to Number)
+	arr.text
+FloatToPcm16 Text
+	AssemblyAudio(Json("[0,-1,1]")).FloatToPcm16 is "[0,0,0,128,255,127]"
+	mutable arr = JsonWriter.Array
+	for samples.Elements
+		word = SampleWord(ClampSample(value to Number))
+		arr = arr.With(word % ByteSpan).With((word / ByteSpan).Floor)
+	arr.text
+SampleWord(sample Number) Number
+	AssemblyAudio(Json("[]")).SampleWord(-0.5) is 49152
+	AssemblyAudio(Json("[]")).SampleWord(-0.00001) is 0
+	(sample >= 0 then (sample * PosScale).Floor else FullWord - (-sample * NegScale).Floor) % FullWord
+ClampSample(raw Number) Number
+	AssemblyAudio(Json("[]")).ClampSample(-2) is -1
+	AssemblyAudio(Json("[]")).ClampSample(2) is 1
+	raw < -1 then -1 else (raw > 1 then 1 else raw)
+ResampleLinear(fromRate Number, toRate Number) Text
+	AssemblyAudio(Json("[0,1]")).ResampleLinear(24000, 48000) is "[0,0.5,1,1]"
+	list = samples.Elements
+	if fromRate is toRate
+		return SameSamples(list)
+	ratio = fromRate / toRate
+	outLen = (list.Length / ratio).Floor.Maximum(1)
+	mutable arr = JsonWriter.Array
+	for Range(0, outLen)
+		arr = arr.With(InterpolateAt(list, value * ratio))
+	arr.text
+InterpolateAt(list Jsons, pos Number) Number
+	AssemblyAudio(Json("[]")).InterpolateAt(Json("[0,2]").Elements, Half) is 1
+	if list.Length is 0
+		return 0
+	i0 = pos.Floor
+	i1 = i0 + 1 < list.Length then i0 + 1 else list.Length - 1
+	frac = pos - i0
+	s0 = i0 < list.Length then list(i0) to Number else 0
+	s1 = i1 < list.Length then list(i1) to Number else 0
+	s0 * (1 - frac) + s1 * frac

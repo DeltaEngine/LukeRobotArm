@@ -1,0 +1,45 @@
+has text
+constant EmDash = Character(8212)
+constant StepKey13 = "13"
+constant StepKey14 = "14"
+constant ScriptOverview = "parts " + EmDash + " each robot arm has a base, column, arm and the 3-finger gripper. Is everything unpacked and on the table?"
+constant Script1A = "Insert the lead screw down into the base and interlock the coupler halves by rotating until "
+constant Script1 = Script1A + "fully flush with the base surface. Is the lead screw all the way in and the plastic flush with the base?"
+constant Script2A = "Fasten the lead-screw with four screws into the base securely. The screws are M3, 30mm. "
+constant Script2 = Script2A + "Are all four screws tight?"
+constant Script3 = "Insert one carbon fiber rod into the base. Is the rod pushed all the way into the base?"
+constant Script4A = "Slide the arm onto the lead screw and that carbon fiber rod. Rotate the lead screw 10 times "
+constant Script4B = "so the arm moves down a little to make the next steps easier. "
+constant Script4 = Script4A + Script4B + "Did you rotate the lead screw 10 times to give the cable channel some slack?"
+constant Script5A = "Clip the motor cable chain into the base (rotate counter-clockwise 90 degrees to match lead screw "
+constant Script5B = "and rod) and connect the 3-pin motor cable straight onto the base. "
+constant Script5 = Script5A + Script5B + "Is the cable channel connected all the way and the motor cable plugged in?"
+constant Script6A = "Put in the remaining 3 carbon fiber rods through the arm holes into the base, all the way in. "
+constant Script6 = Script6A + "Are all three rods pushed all the way into the base?"
+constant Script7A = "Fit the top plate C3 onto the carbon fiber rods with the C3 marking facing up and back. "
+constant Script7 = Script7A + "Is the top plate on, with C3 facing up and to the back?"
+constant Script8 = "Press the top bearing onto the lead screw until it is seated. Is the bearing pressed all the way down?"
+constant Script9 = "Secure the bearing with a retaining e-ring on the lead screw. Did the e-ring snap in on top of the lead screw?"
+constant Script10 = "Snap on the top cover C4. Is the top cover on?"
+constant Script11A = "Attach the gripper to the end of the arm by twisting 10 degrees until it clicks, and plug in the "
+constant Script11B = "gripper cable. Did the gripper click in, and is its cable plugged in under the arm?"
+constant Script11 = Script11A + Script11B
+constant Script12A = "Slide the column cover down over the column from the top until it clicks in at the bottom, "
+constant Script12 = Script12A + "which also connects the leds. Is the cover all the way down and clicked in?"
+constant Script13A = "Plug the included 24V power brick into a wall socket, then connect the DC plug into the back "
+constant Script13 = Script13A + "of the base under the white sticker. Is the power connected and can you see the LEDs light up?"
+constant Script14A = "Open your device Wi-Fi settings and join the Luke-<id> network. The setup page opens automatically: "
+constant Script14B = "tap your home Wi-Fi, enter the password and tap Connect. Then rejoin your home Wi-Fi and come "
+constant Script14 = Script14A + Script14B + "back to this page. Did the setup page say Luke is connecting to your Wi-Fi?"
+constant Keys = ("overview", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", StepKey13, StepKey14)
+constant EntriesA = (ScriptOverview, Script1, Script2, Script3, Script4, Script5, Script6, Script7)
+constant EntriesB = (Script8, Script9, Script10, Script11, Script12, Script13, Script14)
+constant Entries = EntriesA + EntriesB
+Lookup(key Text) Text
+	AssemblyScript.Lookup("overview").IndexOf("3-finger gripper") > 0
+	AssemblyScript.Lookup("14").IndexOf("Wi-Fi") > 0
+	AssemblyScript.Lookup("missing") is ""
+	for Keys
+		if value is key
+			return Entries(index)
+	""

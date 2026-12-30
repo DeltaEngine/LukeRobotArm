@@ -1,0 +1,85 @@
+has step Number
+constant Fourteen = 14
+constant Step13 = 13
+constant Step14 = 14
+constant StepKey13 = "13"
+constant StepKey14 = "14"
+constant English = "en"
+constant OverviewKey = "overview"
+constant StepIdsA = ("luke-overview", "luke-step-1", "luke-step-2", "luke-step-3", "luke-step-4", "luke-step-5")
+constant StepIdsB = ("luke-step-6", "luke-step-7", "luke-step-8", "luke-step-9", "luke-step-10", "luke-step-11")
+constant StepIdsC = ("luke-step-12", "luke-step-13", "luke-step-14")
+constant StepIds = StepIdsA + StepIdsB + StepIdsC
+constant EnHint13A = "Plug the included 24V power brick into a wall socket, "
+constant EnHint13 = EnHint13A + "then connect the DC plug into the back of the base under the white sticker."
+constant EnHint14A = "Open your device Wi-Fi setting and select the Luke-<id> network, "
+constant EnHint14 = EnHint14A + "which will open http://4.3.2.1 automatically to configure your Wi-Fi."
+constant DeHint13A = "Stecken Sie das mitgelieferte 24V-Netzteil in eine Steckdose und verbinden Sie "
+constant DeHint13B = "dann den DC-Stecker mit der R" + Character(252) + "ckseite der Basis unter dem "
+constant DeHint13 = DeHint13A + DeHint13B + "wei" + Character(223) + "en Aufkleber."
+constant DeHint14A = Character(214) + "ffnen Sie die WLAN-Einstellungen Ihres Ger" + Character(228) + "ts "
+constant DeHint14B = "und w" + Character(228) + "hlen Sie das Netzwerk Luke-<id> aus. Dadurch wird automatisch "
+constant DeHint14 = DeHint14A + DeHint14B + "http://4.3.2.1 ge" + Character(246) + "ffnet, um Ihr WLAN zu konfigurieren."
+constant EsHint13A = "Enchufe la fuente de alimentaci" + Character(243) + "n de 24V incluida a una toma de corriente "
+constant EsHint13B = "y luego conecte el conector de CC en la parte posterior de la base "
+constant EsHint13 = EsHint13A + EsHint13B + "debajo de la pegatina blanca."
+constant EsHint14A = "Abra la configuraci" + Character(243) + "n de Wi-Fi de su dispositivo y seleccione la red Luke-<id>, "
+constant EsHint14 = EsHint14A + "que abrir" + Character(225) + " autom" + Character(225) + "ticamente http://4.3.2.1 para configurar su Wi-Fi."
+constant FrHint13A = "Branchez le bloc d'alimentation 24V fourni sur une prise murale, puis connectez la prise CC "
+constant FrHint13 = FrHint13A + Character(224) + " l'arri" + Character(232) + "re de la base sous l'autocollant blanc."
+constant FrHint14A = "Ouvrez les param" + Character(232) + "tres Wi-Fi de votre appareil et s" + Character(233) + "lectionnez le "
+constant FrHint14 = FrHint14A + "r" + Character(233) + "seau Luke-<id>, ce qui ouvrira automatiquement http://4.3.2.1 pour configurer votre Wi-Fi."
+FindIndex(target Json) Number
+	AssemblyPrompt.FindIndex(Json("-3")) is 0
+	AssemblyPrompt.FindIndex(Json("99")) is Fourteen
+	AssemblyPrompt.FindIndex(Json("\"wifi\"")) is Fourteen
+	if IsJsonInt(target.text.Trim)
+		num = target to Number
+		return num < 0 then 0 else num.Minimum(Fourteen)
+	id = AssemblyLogic(target to Text).SectionId
+	for StepIds
+		if value is id
+			return index
+	0
+IsJsonInt(trimmed Text) Boolean
+	AssemblyPrompt.IsJsonInt("-5")
+	AssemblyPrompt.IsJsonInt("\"wifi\"") is false
+	if trimmed is "" or trimmed.StartsWith("\"")
+		return false
+	body = trimmed.StartsWith("-") then trimmed.Substring(1) else trimmed
+	if body is ""
+		return false
+	for body.characters
+		if SpeechTidy.IsDigit(value) is false
+			return false
+	true
+LangCode(locale Text) Text
+	AssemblyPrompt.LangCode("de-DE") is "de"
+	AssemblyPrompt.LangCode("") is English
+	clean = locale.Trim
+	clean is "" then English else (clean.Length >= 2 then clean.Substring(0, 2) else clean).Lower
+Hint(locale Text) Text
+	AssemblyPrompt(Step13).Hint(English).IndexOf("24V") > 0
+	AssemblyPrompt(Step14).Hint("de").IndexOf("WLAN") > 0
+	lang = LangCode(locale)
+	if lang is "de"
+		return step is Step13 then DeHint13 else DeHint14
+	if lang is "es"
+		return step is Step13 then EsHint13 else EsHint14
+	lang is "fr" then (step is Step13 then FrHint13 else FrHint14) else (step is Step13 then EnHint13 else EnHint14)
+NormalizeTarget(raw Text) Text
+	AssemblyPrompt(0).NormalizeTarget("#luke-step-7") is "7"
+	AssemblyPrompt(0).NormalizeTarget("0") is OverviewKey
+	low = raw.Lower
+	s0 = low.StartsWith("#") then low.Substring(1) else low
+	s1 = s0.StartsWith("luke-step-") then s0.Substring(10) else (s0.StartsWith("step-") then s0.Substring(5) else s0)
+	s1 is "0" or s1 is "luke-overview" or s1 is OverviewKey then OverviewKey else s1
+Script(target Text, locale Text) Text
+	AssemblyPrompt(0).Script(OverviewKey, English).IndexOf("3-finger gripper") > 0
+	AssemblyPrompt(0).Script(StepKey13, "de").IndexOf("Steckdose") > 0
+	AssemblyPrompt(0).Script("unknown", English) is ""
+	key = NormalizeTarget(target)
+	lang = LangCode(locale)
+	if (key is StepKey13 or key is StepKey14) and lang is not English
+		return AssemblyPrompt(key is StepKey13 then Step13 else Step14).Hint(lang)
+	AssemblyScript.Lookup(key)

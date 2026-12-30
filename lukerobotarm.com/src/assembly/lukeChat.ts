@@ -1,19 +1,10 @@
+import { callStrict, isStrictReady } from '../strictBridge.ts';
+
 const USER_KEY = 'luke-live-user';
 const GREETING_NUDGE =
   'Greet me now with the localized equivalent of: Hi, I am Luke, I can guide you through the assembly of the robot arm. Do not scroll or change the picture. Stay at the top. Do not name parts or steps yet.';
 const OVERVIEW_NUDGE =
   'Describe the overview now and ask its Check question. Do not mention the lead screw, coupler, rods, screws, or any later step.';
-const START_RE = /^\s*(start|let'?s go|begin|los)\b/i;
-
-function isHiddenNudge(s: string): boolean {
-  return (
-    s.startsWith('Greet me now') ||
-    s.startsWith('Speak ONLY this') ||
-    s.startsWith('Describe the overview') ||
-    s.startsWith('Continue immediately with') ||
-    GREETING_NUDGE.startsWith(s)
-  );
-}
 
 function errText(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
@@ -21,45 +12,15 @@ function errText(err: unknown, fallback: string): string {
 
 /** Idle / normal Gemini closes — do not alarm. 1002 is the usual idle timeout. */
 export function voiceCloseNote(ev: { code: number; reason: string }): string {
-  if (ev.code === 1000 || ev.code === 1001 || ev.code === 1002) return '';
-  const why = (ev.reason || '').trim();
-  if (why) return `Voice service disconnected (${ev.code}): ${why}`;
-  if (ev.code === 1006) {
-    return 'Voice service disconnected — the browser blocked the socket, or the session was rejected.';
-  }
-  if (ev.code === 1008) return 'Voice service disconnected: session rejected.';
-  if (ev.code === 1011) return 'Voice service disconnected: server error.';
-  return `Voice service disconnected (WebSocket ${ev.code}).`;
+  return callStrict<string>({ op: 'voiceCloseNote', code: ev.code, reason: ev.reason });
 }
 
 export function sectionId(raw: string): string {
-  const s = String(raw || '')
-    .trim()
-    .toLowerCase()
-    .replace(/^#/, '');
-  if (s === 'overview' || s === '0' || s === '00' || s === 'luke-overview') return 'luke-overview';
-  if (s === 'poweron' || s === 'power-on' || s === 'power' || s === '13' || s === 'luke-step-13') return 'luke-step-13';
-  if (s === 'wifi' || s === 'wi-fi' || s === 'connect' || s === '14' || s === 'luke-step-14') return 'luke-step-14';
-  const n = s.match(/(\d{1,2})/);
-  const num = n ? Number(n[1]) : 0;
-  if (num >= 1 && num <= 14) return `luke-step-${num}`;
-  if (num === 16) return 'luke-step-13';
-  if (num === 17) return 'luke-step-14';
-  return 'luke-overview';
+  return callStrict<string>({ op: 'sectionId', raw });
 }
 
 export function isAssemblyAnchor(raw: string): boolean {
-  const id = String(raw || '')
-    .replace(/^#/, '')
-    .toLowerCase();
-  return (
-    id === 'poweron' ||
-    id === 'wifi' ||
-    id === 'luke-overview' ||
-    id === 'overview' ||
-    /^luke-step-\d{1,2}$/.test(id) ||
-    /^(step-)?([1-9]|1[0-4])$/.test(id)
-  );
+  return callStrict<boolean>({ op: 'isAssemblyAnchor', raw });
 }
 
 export function lukeUserId(): string {
@@ -94,36 +55,10 @@ function bytesToB64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-function downsample(input: Float32Array, fromRate: number, toRate: number): Float32Array {
-  if (fromRate === toRate) return input;
-  const ratio = fromRate / toRate;
-  const out = new Float32Array(Math.floor(input.length / ratio));
-  for (let i = 0; i < out.length; i++) out[i] = input[Math.floor(i * ratio)] ?? 0;
-  return out;
-}
-
-function floatToPcm16(input: Float32Array): Uint8Array {
-  const out = new Uint8Array(input.length * 2);
-  const view = new DataView(out.buffer);
-  for (let i = 0; i < input.length; i++) {
-    const s = Math.max(-1, Math.min(1, input[i] ?? 0));
-    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return out;
-}
-
 function resampleLinear(input: Float32Array, fromRate: number, toRate: number): Float32Array {
-  if (fromRate === toRate) return input;
-  const ratio = fromRate / toRate;
-  const out = new Float32Array(Math.max(1, Math.floor(input.length / ratio)));
-  for (let i = 0; i < out.length; i++) {
-    const x = i * ratio;
-    const i0 = Math.floor(x);
-    const i1 = Math.min(i0 + 1, input.length - 1);
-    const f = x - i0;
-    out[i] = (input[i0] ?? 0) * (1 - f) + (input[i1] ?? 0) * f;
-  }
-  return out;
+  return new Float32Array(
+    callStrict<number[]>({ op: 'resampleLinear', samples: Array.from(input), fromRate, toRate }),
+  );
 }
 
 /** Continuous PCM out — avoids clicks from stitching BufferSources. */
@@ -462,14 +397,17 @@ export class LukeLive {
     this.bumpIdle();
     if (sc.interrupted) this.stopPlayback();
     const heard = sc.inputTranscription?.text?.trim() || '';
-    if (heard && START_RE.test(heard)) {
-      this.bumpIdle();
-      this.beginStartFlow();
-      this.nudgeOverview();
-    }
-    if (heard && !isHiddenNudge(heard)) {
-      this.bumpIdle();
-      this.ui.log('you', heard, true);
+    if (heard) {
+      const speech = callStrict<{ isStart: boolean; isHidden: boolean }>({ op: 'classifySpeech', text: heard });
+      if (speech.isStart) {
+        this.bumpIdle();
+        this.beginStartFlow();
+        this.nudgeOverview();
+      }
+      if (!speech.isHidden) {
+        this.bumpIdle();
+        this.ui.log('you', heard, true);
+      }
     }
     if (sc.outputTranscription?.text) this.ui.log('luke', String(sc.outputTranscription.text), true);
     const parts = sc.modelTurn?.parts || [];
@@ -507,7 +445,10 @@ export class LukeLive {
       this.fail('Type a question, or start.');
       return;
     }
-    const starting = START_RE.test(t);
+    const starting = callStrict<{ isStart: boolean; isHidden: boolean }>({
+      op: 'classifySpeech',
+      text: t,
+    }).isStart;
     if (starting) this.beginStartFlow();
     this.ui.log('you', t);
     this.bumpIdle();
@@ -536,28 +477,9 @@ export class LukeLive {
   private handleTools(toolCall: {
     functionCalls?: Array<{ name?: string; args?: Record<string, string> | string; id?: string }>;
   }) {
-    const replies = [];
-    for (const fc of toolCall.functionCalls || []) {
-      let args = fc.args;
-      if (typeof args === 'string') {
-        try {
-          args = JSON.parse(args) as Record<string, string>;
-        } catch {
-          args = {};
-        }
-      }
-      const section = args?.section || '';
-      let id = '';
-      if (fc.name === 'show_section') {
-        id = showLukeSection(section);
-      }
-      replies.push({
-        name: fc.name || 'show_section',
-        id: fc.id,
-        response: { result: id || 'ok' },
-      });
-    }
-    this.sendJson({ toolResponse: { functionResponses: replies } });
+    const res = callStrict<{ sections: string[]; replies: unknown[] }>({ op: 'handleLiveTools', toolCall });
+    for (const id of res.sections) showLukeSection(id);
+    this.sendJson({ toolResponse: { functionResponses: res.replies } });
   }
 
   speakStep(
@@ -700,8 +622,8 @@ export class LukeLive {
     const fromRate = this.ctx.sampleRate;
     proc.onaudioprocess = (ev) => {
       const input = ev.inputBuffer.getChannelData(0);
-      const down = downsample(input, fromRate, 16000);
-      const pcm = floatToPcm16(down);
+      const down = callStrict<number[]>({ op: 'downsample', samples: Array.from(input), fromRate, toRate: 16000 });
+      const pcm = new Uint8Array(callStrict<number[]>({ op: 'floatToPcm16', samples: down }));
       this.sendJson({
         realtimeInput: { audio: { data: bytesToB64(pcm), mimeType: 'audio/pcm;rate=16000' } },
       });
@@ -753,7 +675,7 @@ export class LukeLive {
   }
 }
 
-{
+if (isStrictReady()) {
   const cases: Array<[string, string]> = [
     ['overview', 'luke-overview'],
     ['1', 'luke-step-1'],

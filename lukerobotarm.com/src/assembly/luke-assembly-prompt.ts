@@ -70,56 +70,16 @@ Extra information in case the user has questions about the current step, here yo
 
 When they ask to go to a step, overview, power on, lead screw, gripper, Wi-Fi, call show_section with section ("overview", or "1" through "14") then one short sentence.`;
 
-export const STEP_HINTS: Record<string, { step13: string; step14: string }> = {
-  de: {
-    step13:
-      'Stecken Sie das mitgelieferte 24V-Netzteil in eine Steckdose und verbinden Sie dann den DC-Stecker mit der Rückseite der Basis unter dem weißen Aufkleber.',
-    step14:
-      'Öffnen Sie die WLAN-Einstellungen Ihres Geräts und wählen Sie das Netzwerk Luke-<id> aus. Dadurch wird automatisch http://4.3.2.1 geöffnet, um Ihr WLAN zu konfigurieren.',
-  },
-  es: {
-    step13:
-      'Enchufe la fuente de alimentación de 24V incluida a una toma de corriente y luego conecte el conector de CC en la parte posterior de la base debajo de la pegatina blanca.',
-    step14:
-      'Abra la configuración de Wi-Fi de su dispositivo y seleccione la red Luke-<id>, que abrirá automáticamente http://4.3.2.1 para configurar su Wi-Fi.',
-  },
-  fr: {
-    step13:
-      "Branchez le bloc d'alimentation 24V fourni sur une prise murale, puis connectez la prise CC à l'arrière de la base sous l'autocollant blanc.",
-    step14:
-      'Ouvrez les paramètres Wi-Fi de votre appareil et sélectionnez le réseau Luke-<id>, ce qui ouvrira automatiquement http://4.3.2.1 pour configurer votre Wi-Fi.',
-  },
-  en: {
-    step13:
-      'Plug the included 24V power brick into a wall socket, then connect the DC plug into the back of the base under the white sticker.',
-    step14:
-      'Open your device Wi-Fi setting and select the Luke-<id> network, which will open http://4.3.2.1 automatically to configure your Wi-Fi.',
-  },
-};
+import { callStrict } from '../strictBridge.ts';
+
+function activeLocale(locale?: string): string {
+  return locale || (typeof navigator !== 'undefined' ? navigator.language : '') || 'en';
+}
 
 export function getStepHint(step: 13 | 14, locale?: string): string {
-  const lang = (locale || (typeof navigator !== 'undefined' ? navigator.language : '') || 'en')
-    .slice(0, 2)
-    .toLowerCase();
-  const dict = STEP_HINTS[lang] || STEP_HINTS.en;
-  return step === 13 ? dict.step13 : dict.step14;
+  return callStrict<string>({ op: 'stepHint', step, locale: activeLocale(locale) });
 }
 
 export function getStepScript(step: number | string, locale?: string): string {
-  const k = String(step).toLowerCase().replace(/^luke-step-|^step-|^#/, '');
-  const target = k === '0' || k === 'luke-overview' || k === 'overview' ? 'overview' : k;
-  const lang = (locale || (typeof navigator !== 'undefined' ? navigator.language : '') || 'en')
-    .slice(0, 2)
-    .toLowerCase();
-
-  if (target === '13' && lang !== 'en') {
-    return getStepHint(13, lang);
-  }
-  if (target === '14' && lang !== 'en') {
-    return getStepHint(14, lang);
-  }
-
-  const regex = new RegExp('^-\\s*' + target + '\\s*\\/[^:]+:\\s*(.+)$', 'm');
-  const match = LUKE_ASSEMBLY_PROMPT.match(regex);
-  return match ? match[1].replace(' Check: ', ' ').trim() : '';
+  return callStrict<string>({ op: 'stepScript', step: String(step), locale: activeLocale(locale) });
 }

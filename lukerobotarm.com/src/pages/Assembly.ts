@@ -3,8 +3,9 @@ import { discoverRobot } from '../discovery';
 import { getHost, setHost } from '../robot';
 import { bindNavLinks, loadPage } from './loadPage';
 import { keepScreenAwake } from '../assembly/keepAwake';
-import { currentStepLabel, isAssemblyAnchor, LukeLive, sectionId } from '../assembly/lukeChat';
+import { currentStepLabel, isAssemblyAnchor, LukeLive } from '../assembly/lukeChat';
 import { getStepHint, getStepScript } from '../assembly/luke-assembly-prompt';
+import { callStrict } from '../strictBridge.ts';
 
 interface StepMeta {
   id: string;
@@ -32,27 +33,11 @@ const STEPS: StepMeta[] = [
 ];
 
 function joinTranscript(prev: string, chunk: string): string {
-  if (!chunk) return prev;
-  if (!prev) return tidySpeech(chunk);
-  if (chunk.startsWith(prev)) return tidySpeech(chunk);
-  if (prev.endsWith(chunk.trim()) && chunk.trim().length < prev.length) return tidySpeech(prev);
-  const first = chunk[0] ?? '';
-  const last = prev.slice(-1);
-  if (/[.,!?;:)'"]/.test(first)) return tidySpeech(prev.replace(/\s+$/, '') + chunk.replace(/^\s+/, ''));
-  if (/\s/.test(last) || /\s/.test(first)) {
-    return tidySpeech(prev.replace(/\s+$/, '') + ' ' + chunk.replace(/^\s+/, ''));
-  }
-  return tidySpeech(prev + ' ' + chunk.replace(/^\s+/, ''));
+  return callStrict<string>({ op: 'joinTranscript', prev, chunk });
 }
 
 function tidySpeech(s: string): string {
-  return s
-    .replace(/java\s*\.\s*lang\s*\.\s*String@[0-9a-fA-F]+/gi, '')
-    .replace(/\bString@[0-9a-fA-F]+\b/g, '')
-    .replace(/([.,!?;:])(?=[A-Za-zÀ-ÖØ-öø-ÿ])/g, '$1 ')
-    .replace(/\s+([.,!?;:])/g, '$1')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  return callStrict<string>({ op: 'tidySpeech', text: s });
 }
 
 export default function Assembly() {
@@ -165,12 +150,7 @@ export default function Assembly() {
   void live.start();
 
   function findStepIndex(target: number | string): number {
-    if (typeof target === 'number') {
-      return Math.max(0, Math.min(STEPS.length - 1, target));
-    }
-    const id = sectionId(target);
-    const idx = STEPS.findIndex((s) => s.id === id);
-    return idx >= 0 ? idx : 0;
+    return callStrict<number>({ op: 'findStepIndex', target });
   }
 
   function showStep(target: number | string, userNavigated = false) {

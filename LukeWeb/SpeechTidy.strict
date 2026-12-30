@@ -1,0 +1,150 @@
+has text
+constant ZeroAscii = 48
+constant NineAscii = 57
+constant UpperA = 65
+constant UpperF = 70
+constant UpperZ = 90
+constant LowerA = 97
+constant LowerF = 102
+constant LowerZ = 122
+constant TabCode = 11
+constant FormFeedCode = 12
+constant NbspCode = 160
+constant SupMin = 192
+constant SupMult = 214
+constant SupDia = 216
+constant SupDiv = 246
+constant SupO = 248
+constant SupMax = 255
+constant CommaDots = ".,!?;:"
+constant PunctRight = ".,!?;:)'\""
+IsDigit(ch Character) Boolean
+	SpeechTidy.IsDigit("5")
+	SpeechTidy.IsDigit("a") is false
+	ch.number >= ZeroAscii and ch.number <= NineAscii
+IsWordChar(ch Character) Boolean
+	SpeechTidy.IsWordChar("_")
+	code = ch.number
+	IsDigit(ch) or ch is "_" or code >= UpperA and code <= UpperZ or code >= LowerA and code <= LowerZ
+TidySpeech Text
+	SpeechTidy("hello!world").TidySpeech is "hello! world"
+	SpeechTidy("hi , ok  .").TidySpeech is "hi, ok."
+	SpeechTidy("String@abc123 ok").TidySpeech is "ok"
+	CollapseSpaces(DropSpaceBeforePunct(SpaceAfterPunct(StripBareString(StripJavaString(text))))).Trim
+StripJavaString(raw Text) Text
+	SpeechTidy("").StripJavaString("java . lang . String@1a2b ok") is " ok"
+	mutable out = ""
+	mutable idx = 0
+	for as long as idx < raw.Length
+		skip = MatchJavaString(raw, idx)
+		if skip > idx
+			idx = skip
+		else
+			out = out + (raw.characters(idx) to Text)
+			idx = idx + 1
+	out
+MatchJavaString(raw Text, start Number) Number
+	SpeechTidy("").MatchJavaString("java.lang.String@a1!", 0) is 19
+	if start + 4 > raw.Length or raw.Substring(start, 4).Lower is not "java"
+		return start
+	afterDot = SkipWsAndChar(raw, start + 4, ".")
+	if afterDot < 0 or afterDot + 4 > raw.Length or raw.Substring(afterDot, 4).Lower is not "lang"
+		return start
+	afterLang = SkipWsAndChar(raw, afterDot + 4, ".")
+	if afterLang < 0 or afterLang + 7 > raw.Length or raw.Substring(afterLang, 7).Lower is not "string@"
+		return start
+	hexEnd = SkipHex(raw, afterLang + 7)
+	hexEnd > afterLang + 7 then hexEnd else start
+SkipWsAndChar(raw Text, start Number, target Character) Number
+	SpeechTidy("").SkipWsAndChar("  . x", 0, ".") is 4
+	pos = SkipSpace(raw, start)
+	pos >= raw.Length or raw.characters(pos) is not target then Number.NotFound else SkipSpace(raw, pos + 1)
+SkipSpace(raw Text, start Number) Number
+	SpeechTidy("").SkipSpace("  a", 0) is 2
+	mutable pos = start
+	for as long as pos < raw.Length and IsSpaceChar(raw.characters(pos))
+		pos = pos + 1
+	pos
+IsSpaceChar(ch Character) Boolean
+	SpeechTidy("").IsSpaceChar(" ")
+	code = ch.number
+	ch is " " or ch is "\t" or ch is "\n" or ch is "\r" or code is TabCode or code is FormFeedCode or code is NbspCode
+StripBareString(raw Text) Text
+	SpeechTidy("").StripBareString("x String@deadBEEF y") is "x  y"
+	mutable out = ""
+	mutable idx = 0
+	for as long as idx < raw.Length
+		skip = MatchBareString(raw, idx)
+		if skip > idx
+			idx = skip
+		else
+			out = out + (raw.characters(idx) to Text)
+			idx = idx + 1
+	out
+MatchBareString(raw Text, start Number) Number
+	SpeechTidy("").MatchBareString("String@ff ", 0) is 9
+	if start > 0 and IsWordChar(raw.characters(start - 1))
+		return start
+	if start + 7 > raw.Length or raw.Substring(start, 7) is not "String@"
+		return start
+	hexEnd = SkipHex(raw, start + 7)
+	blocked = hexEnd < raw.Length and IsWordChar(raw.characters(hexEnd))
+	hexEnd is start + 7 or blocked then start else hexEnd
+SkipHex(raw Text, start Number) Number
+	SpeechTidy("").SkipHex("1aF!", 0) is 3
+	mutable pos = start
+	for as long as pos < raw.Length and IsHexChar(raw.characters(pos))
+		pos = pos + 1
+	pos
+IsHexChar(ch Character) Boolean
+	SpeechTidy("").IsHexChar("F")
+	code = ch.number
+	IsDigit(ch) or code >= UpperA and code <= UpperF or code >= LowerA and code <= LowerF
+SpaceAfterPunct(raw Text) Text
+	SpeechTidy("").SpaceAfterPunct("a.B") is "a. B"
+	mutable out = ""
+	for Range(0, raw.Length)
+		ch = raw.characters(value)
+		out = out + ch
+		if value + 1 < raw.Length and ch to Text is in CommaDots and IsLatinLetter(raw.characters(value + 1))
+			out = out + " "
+	out
+IsLatinLetter(ch Character) Boolean
+	SpeechTidy("").IsLatinLetter(Character(SupMin))
+	code = ch.number
+	code >= UpperA and code <= UpperZ or code >= LowerA and code <= LowerZ or IsLatinSup(code)
+IsLatinSup(code Number) Boolean
+	SpeechTidy("").IsLatinSup(223)
+	code >= SupMin and code <= SupMult or code >= SupDia and code <= SupDiv or code >= SupO and code <= SupMax
+DropSpaceBeforePunct(raw Text) Text
+	SpeechTidy("").DropSpaceBeforePunct("hi , you") is "hi, you"
+	mutable out = ""
+	mutable pos = 0
+	for as long as pos < raw.Length
+		next = SkipSpace(raw, pos)
+		if next > pos and next < raw.Length and raw.characters(next) to Text is in CommaDots
+			pos = next
+		else
+			out = out + (raw.characters(pos) to Text)
+			pos = pos + 1
+	out
+CollapseSpaces(raw Text) Text
+	SpeechTidy("").CollapseSpaces("a   b c") is "a b c"
+	mutable out = ""
+	mutable pos = 0
+	for as long as pos < raw.Length
+		next = SkipSpace(raw, pos)
+		out = out + (next - pos >= 2 then " " else raw.characters(pos) to Text)
+		pos = next - pos >= 2 then next else pos + 1
+	out
+JoinTranscript(chunk Text) Text
+	SpeechTidy("Hello").JoinTranscript("world") is "Hello world"
+	SpeechTidy("Hello").JoinTranscript("!") is "Hello!"
+	if chunk is ""
+		return text
+	if text is "" or chunk.StartsWith(text)
+		return SpeechTidy(chunk).TidySpeech
+	trimmedChunk = chunk.Trim
+	if text.EndsWith(trimmedChunk) and trimmedChunk.Length < text.Length
+		return SpeechTidy(text).TidySpeech
+	SpeechTidy(text.TrimEnd + (chunk.characters(0) to Text is in PunctRight then "" else " ") + chunk.TrimStart).TidySpeech
