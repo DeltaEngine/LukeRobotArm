@@ -1,7 +1,8 @@
-// 2,500+ side-by-side parity checks: old TS Assembly / LukeLive / prompt / PCM logic vs Strict LukeWeb WASM.
+// Side-by-side checks: old TS Assembly / LukeLive / prompt logic vs Strict LukeWeb WASM, and the sound functions.
 import assert from 'node:assert/strict';
 import { callStrict, initStrict } from '../src/strictBridge.ts';
 import { LUKE_ASSEMBLY_PROMPT } from '../src/assembly/luke-assembly-prompt.ts';
+import { downsample, floatToPcm16, resampleLinear } from '../src/assembly/pcm.ts';
 
 const STEPS = [
   { id: 'luke-overview', name: 'Overview', label: 'Overview' },
@@ -176,38 +177,6 @@ function oldHandleTools(toolCall) {
   return { sections, replies };
 }
 
-function oldDownsample(input, fromRate, toRate) {
-  if (fromRate === toRate) return Array.from(input);
-  const ratio = fromRate / toRate;
-  const out = new Float32Array(Math.floor(input.length / ratio));
-  for (let i = 0; i < out.length; i++) out[i] = input[Math.floor(i * ratio)] ?? 0;
-  return Array.from(out);
-}
-
-function oldFloatToPcm16(input) {
-  const out = new Uint8Array(input.length * 2);
-  const view = new DataView(out.buffer);
-  for (let i = 0; i < input.length; i++) {
-    const s = Math.max(-1, Math.min(1, input[i] ?? 0));
-    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return Array.from(out);
-}
-
-function oldResampleLinear(input, fromRate, toRate) {
-  if (fromRate === toRate) return Array.from(input);
-  const ratio = fromRate / toRate;
-  const out = new Float32Array(Math.max(1, Math.floor(input.length / ratio)));
-  for (let i = 0; i < out.length; i++) {
-    const x = i * ratio;
-    const i0 = Math.floor(x);
-    const i1 = Math.min(i0 + 1, input.length - 1);
-    const f = x - i0;
-    out[i] = (input[i0] ?? 0) * (1 - f) + (input[i1] ?? 0) * f;
-  }
-  return Array.from(out);
-}
-
 await initStrict();
 let count = 0;
 
@@ -302,33 +271,33 @@ for (let i = 0; i < 100; i++) {
   count++;
 }
 
-// 7. Audio DSP: downsample, floatToPcm16, resampleLinear (600+ comparisons)
-for (let i = 0; i < 100; i++) {
-  const len = 8 + (i % 16);
-  const samples = Array.from({ length: len }, (_, k) => Math.sin(k * 0.4 + i) * (i % 3 === 0 ? 1.4 : 0.7));
-  const fromRate = i % 2 === 0 ? 48000 : 44100;
-  const toRate = i % 3 === 0 ? 16000 : 24000;
-
-  const gotDown = callStrict({ op: 'downsample', samples, fromRate, toRate });
-  const expDown = oldDownsample(samples, fromRate, toRate);
-  assert.equal(gotDown.length, expDown.length, `down len ${i}`);
-  for (let k = 0; k < expDown.length; k++) {
-    assert.ok(Math.abs(gotDown[k] - expDown[k]) < 1e-5, `down ${i}:${k}`);
-    count++;
-  }
-
-  const gotPcm = callStrict({ op: 'floatToPcm16', samples });
-  const expPcm = oldFloatToPcm16(samples);
-  assert.deepEqual(gotPcm, expPcm, `pcm ${i}`);
-  count += expPcm.length;
-
-  const gotRes = callStrict({ op: 'resampleLinear', samples, fromRate: 24000, toRate: fromRate });
-  const expRes = oldResampleLinear(samples, 24000, fromRate);
-  assert.equal(gotRes.length, expRes.length, `res len ${i}`);
-  for (let k = 0; k < expRes.length; k++) {
-    assert.ok(Math.abs(gotRes[k] - expRes[k]) < 1e-5, `res ${i}:${k}`);
-    count++;
-  }
+// 7. Sound stays TypeScript (src/assembly/pcm.ts): known values, and one microphone buffer must stay far below
+// the 85 ms of sound it holds. Through the Strict JSON bridge it took 72 ms, and 0.4 s of voice took 5 s.
+const floats = (...values) => new Float32Array(values);
+const same = floats(1, 2, 3);
+assert.equal(downsample(same, 16000, 16000), same, 'same rate keeps the buffer');
+assert.deepEqual([...downsample(floats(1, 2, 3, 4, 5, 6, 7), 48000, 16000)], [1, 4], 'every third sample');
+assert.deepEqual([...downsample(floats(1, 2, 3, 4, 5, 6, 7, 8), 44100, 16000)], [1, 3], 'uneven ratio');
+assert.deepEqual([...downsample(floats(), 48000, 16000)], [], 'no samples');
+assert.deepEqual(
+  [...floatToPcm16(floats(0, 1, -1, 2, -2, 0.5, -0.5, NaN))],
+  [0, 0, 0xff, 0x7f, 0, 0x80, 0xff, 0x7f, 0, 0x80, 0xff, 0x3f, 0, 0xc0, 0, 0],
+  'low byte first, loud samples cut at full scale',
+);
+assert.equal(resampleLinear(same, 24000, 24000), same, 'same rate keeps the voice');
+assert.deepEqual([...resampleLinear(floats(0, 1), 24000, 48000)], [0, 0.5, 1, 1], 'twice the rate');
+assert.deepEqual([...resampleLinear(floats(0.25, 1, 0.5, -1), 48000, 24000)], [0.25, 0.5], 'half the rate');
+assert.deepEqual([...resampleLinear(floats(), 24000, 48000)], [0], 'no voice gives one silent sample');
+count += 9;
+const microphone = Float32Array.from({ length: 4096 }, (_, k) => Math.sin(k / 7) * 1.2);
+const voice = Float32Array.from({ length: 9600 }, (_, k) => Math.sin(k / 11));
+const started = performance.now();
+for (let round = 0; round < 100; round++) {
+  assert.equal(floatToPcm16(downsample(microphone, 48000, 16000)).length, 2730);
+  assert.equal(resampleLinear(voice, 24000, 48000).length, 19200);
 }
+const perBuffer = (performance.now() - started) / 100;
+assert.ok(perBuffer < 5, `one microphone buffer and one voice chunk took ${perBuffer.toFixed(1)} ms, limit 5`);
+count += 200;
 
 console.log(`assembly parity ok (${count} comparisons)`);

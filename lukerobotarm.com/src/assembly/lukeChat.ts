@@ -1,4 +1,5 @@
 import { callStrict, isStrictReady } from '../strictBridge.ts';
+import { downsample, floatToPcm16, resampleLinear } from './pcm.ts';
 
 const USER_KEY = 'luke-live-user';
 const GREETING_NUDGE =
@@ -53,12 +54,6 @@ function bytesToB64(bytes: Uint8Array): string {
     s += String.fromCharCode(...bytes.subarray(i, i + step));
   }
   return btoa(s);
-}
-
-function resampleLinear(input: Float32Array, fromRate: number, toRate: number): Float32Array {
-  return new Float32Array(
-    callStrict<number[]>({ op: 'resampleLinear', samples: Array.from(input), fromRate, toRate }),
-  );
 }
 
 /** Continuous PCM out — avoids clicks from stitching BufferSources. */
@@ -622,8 +617,7 @@ export class LukeLive {
     const fromRate = this.ctx.sampleRate;
     proc.onaudioprocess = (ev) => {
       const input = ev.inputBuffer.getChannelData(0);
-      const down = callStrict<number[]>({ op: 'downsample', samples: Array.from(input), fromRate, toRate: 16000 });
-      const pcm = new Uint8Array(callStrict<number[]>({ op: 'floatToPcm16', samples: down }));
+      const pcm = floatToPcm16(downsample(input, fromRate, 16000));
       this.sendJson({
         realtimeInput: { audio: { data: bytesToB64(pcm), mimeType: 'audio/pcm;rate=16000' } },
       });

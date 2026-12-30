@@ -7,7 +7,7 @@ constant UpperZ = 90
 constant LowerA = 97
 constant LowerF = 102
 constant LowerZ = 122
-constant TabCode = 11
+constant VerticalTab = 11
 constant FormFeedCode = 12
 constant NbspCode = 160
 constant SupMin = 192
@@ -68,7 +68,7 @@ SkipSpace(raw Text, start Number) Number
 IsSpaceChar(ch Character) Boolean
 	SpeechTidy("").IsSpaceChar(" ")
 	code = ch.number
-	ch is " " or ch is "\t" or ch is "\n" or ch is "\r" or code is TabCode or code is FormFeedCode or code is NbspCode
+	ch is " " or ch is "\t" or ch is "\n" or ch is "\r" or code is VerticalTab or code is FormFeedCode or code is NbspCode
 StripBareString(raw Text) Text
 	SpeechTidy("").StripBareString("x String@deadBEEF y") is "x  y"
 	mutable out = ""

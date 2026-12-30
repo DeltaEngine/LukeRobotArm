@@ -40,12 +40,12 @@ HandleParityLine(line Text) Text
 		return setupHelper.HealthWriter(json("hasKey").IsTrue, json(DebugKey).IsTrue).text
 	if op is "promptFor"
 		return JsonWriter.Object.Quote(setupHelper.PromptFor(json(LangKey) to Text))
-	op is "liveSetup" then LiveSetupCall(json) else HandleParityMore(op, json)
+	op is "liveSetup" then LiveSetupCall(json) else HandleRouteOrSeed(op, json)
 LiveSetupCall(json Json) Text
 	Initial("").LiveSetupCall(Json("{\"lang\":\"en\",\"maxOutputTokens\":1024}")).IndexOf("model") > 0
 	setupHelper.SetupWriter(json(LangKey) to Text, json(TokensKey) to Number, json("resumeHandle") to Text).text
-HandleParityMore(op Text, json Json) Text
-	Initial("").HandleParityMore("routes", Json("{\"url\":\"/api/catalog\"}")) is "{\"isLuke\":false,\"isCatalog\":true}"
+HandleRouteOrSeed(op Text, json Json) Text
+	Initial("").HandleRouteOrSeed("routes", Json("{\"url\":\"/api/catalog\"}")) is "{\"isLuke\":false,\"isCatalog\":true}"
 	if op is "routes"
 		return RouteFlags(json(UrlKey) to Text)
 	op is "seedCatalog" then Catalog.SeedCatalog.text else JsonWriter.Object.With(ErrorKey, op).text

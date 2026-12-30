@@ -10,9 +10,10 @@ constant UpperA = 65
 constant UpperZ = 90
 constant LowerA = 97
 constant LowerZ = 122
-constant Two = 2
-constant Three = 3
-constant Eight = 8
+constant MostSubtags = 3
+constant ShortestSubtag = 2
+constant LongestLanguage = 3
+constant LongestSubtag = 8
 constant PadMs = 300
 constant ClipErrorLen = 400
 constant EnDash = Character(8211)
@@ -42,14 +43,14 @@ IsBcp47(lang Text) Boolean
 	LiveSetup("").IsBcp47("x\"; bad") is false
 	LiveSetup("").IsBcp47("zh-Hans-CN")
 	parts = lang.Split("-")
-	if parts.Length < 1 or parts.Length > Three or IsLettersLen(parts(0), Two, Three) is false
+	if parts.Length < 1 or parts.Length > MostSubtags or IsLettersLen(parts(0), ShortestSubtag, LongestLanguage) is false
 		return false
 	for Range(1, parts.Length)
-		if IsAlnumLen(parts(value), Two, Eight) is false
+		if IsAlnumLen(parts(value), ShortestSubtag, LongestSubtag) is false
 			return false
 	true
 IsLettersLen(part Text, minLen Number, maxLen Number) Boolean
-	LiveSetup("").IsLettersLen("de", Two, Three)
+	LiveSetup("").IsLettersLen("de", ShortestSubtag, LongestLanguage)
 	if part.Length < minLen or part.Length > maxLen
 		return false
 	for part.characters
@@ -57,7 +58,7 @@ IsLettersLen(part Text, minLen Number, maxLen Number) Boolean
 			return false
 	true
 IsAlnumLen(part Text, minLen Number, maxLen Number) Boolean
-	LiveSetup("").IsAlnumLen("419", Two, Eight)
+	LiveSetup("").IsAlnumLen("419", ShortestSubtag, LongestSubtag)
 	if part.Length < minLen or part.Length > maxLen
 		return false
 	for part.characters

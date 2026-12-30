@@ -7,9 +7,9 @@ constant HashPrefix = "#"
 constant PowerOnKey = "poweron"
 constant WifiKey = "wifi"
 constant OverviewKey = "overview"
-constant Fourteen = 14
-constant Sixteen = 16
-constant Seventeen = 17
+constant LastStep = 14
+constant FormerPowerNumber = 16
+constant FormerWifiNumber = 17
 constant ZeroAscii = 48
 constant NineAscii = 57
 constant CodeNormal = 1000
@@ -41,8 +41,8 @@ SectionId Text
 	if trimmed is WifiKey or trimmed is "wi-fi" or trimmed is "connect" or trimmed is "14" or trimmed is WifiStep
 		return WifiStep
 	num = FirstTwoDigits(trimmed)
-	stepText = num >= 1 and num <= Fourteen then StepPrefix + num else OverviewId
-	num is Sixteen then PowerStep else (num is Seventeen then WifiStep else stepText)
+	stepText = num >= 1 and num <= LastStep then StepPrefix + num else OverviewId
+	num is FormerPowerNumber then PowerStep else (num is FormerWifiNumber then WifiStep else stepText)
 FirstTwoDigits(clean Text) Number
 	AssemblyLogic("").FirstTwoDigits("step-12") is 12
 	AssemblyLogic("").FirstTwoDigits("foo99") is 99
@@ -81,7 +81,7 @@ IsAnchorStepDigits(part Text) Boolean
 	if part.StartsWith("0") or IsOneOrTwoDigits(part) is false
 		return false
 	num = FirstTwoDigits(part)
-	num >= 1 and num <= Fourteen
+	num >= 1 and num <= LastStep
 CloseNote(code Number) Text
 	AssemblyLogic("ok").CloseNote(CodeIdle) is ""
 	AssemblyLogic("err").CloseNote(4000) is "Voice service disconnected (4000): err"

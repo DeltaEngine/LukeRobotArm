@@ -17,9 +17,6 @@ constant VoiceOp = "voiceCommand"
 constant TextKey = "text"
 constant StepKey = "step"
 constant LocaleKey = "locale"
-constant SamplesKey = "samples"
-constant FromRateKey = "fromRate"
-constant ToRateKey = "toRate"
 Handle(line Text) Text
 	LukeWeb.Handle("{\"op\":\"isStop\",\"payload\":{\"command\":\"stop\"}}") is TrueText
 	LukeWeb.Handle("{\"op\":\"isStop\",\"payload\":{\"command\":\"home\"}}") is FalseText
@@ -38,7 +35,7 @@ Handle(line Text) Text
 		return RobotControl.IsStop(json(PayloadKey)) then TrueText else FalseText
 	if op is "toMotion"
 		return RobotControl.ToMotion(json(PayloadKey), json(PosKey), json(ParamsKey))
-	op is StatusKey then HandleStatus(json) else HandleOther(op, json)
+	op is StatusKey then HandleStatus(json) else HandleDiscovery(op, json)
 HandleStatus(json Json) Text
 	LukeWeb.HandleStatus(Json("{\"status\":{\"stopped\":true}}")).IndexOf("needsRelease") > 0
 	RobotControl.InterpretStatus(
@@ -47,34 +44,34 @@ HandleStatus(json Json) Text
 		json(TokenKey).IsTrue,
 		json("givenToken").IsTrue
 	)
-HandleOther(op Text, json Json) Text
-	LukeWeb.HandleOther("isLukeHost", Json("{\"host\":\"Luke-A1B2C3.local\"}")) is TrueText
-	LukeWeb.HandleOther("isLukeHost", Json("{\"host\":\"example.com\"}")) is FalseText
+HandleDiscovery(op Text, json Json) Text
+	LukeWeb.HandleDiscovery("isLukeHost", Json("{\"host\":\"Luke-A1B2C3.local\"}")) is TrueText
+	LukeWeb.HandleDiscovery("isLukeHost", Json("{\"host\":\"example.com\"}")) is FalseText
 	if op is "isLukeHost"
 		return Discovery.IsLukeHost(json(HostKey) to Text) then TrueText else FalseText
 	if op is "discoveryHosts"
 		return Discovery.CandidateHosts(json("savedHost") to Text)
 	if op is "validateIdentity"
 		return Discovery.IsValidIdentity(json("robot"), json(HostKey) to Text) then TrueText else FalseText
-	HandleShop(op, json)
-HandleShop(op Text, json Json) Text
-	LukeWeb.HandleShop(MoneyOp, Json("{\"amount\":249}")) is "\"$249\""
+	HandleCatalog(op, json)
+HandleCatalog(op Text, json Json) Text
+	LukeWeb.HandleCatalog(MoneyOp, Json("{\"amount\":249}")) is "\"$249\""
 	if op is "catalogSeed"
 		return Catalog.SeedCatalog.text
 	if op is MoneyOp
 		return JsonWriter.Object.Quote(Catalog.Money(json("amount") to Number))
-	op is BandOp then JsonWriter.Object.Quote(Catalog.AffordableBand(json(CatalogKey))) else HandleShopMore(op, json)
-HandleShopMore(op Text, json Json) Text
-	LukeWeb.HandleShopMore("normalizePrices", Json("{\"raw\":null}")) is "null"
+	op is BandOp then JsonWriter.Object.Quote(Catalog.AffordableBand(json(CatalogKey))) else HandlePrices(op, json)
+HandlePrices(op Text, json Json) Text
+	LukeWeb.HandlePrices("normalizePrices", Json("{\"raw\":null}")) is "null"
 	if op is "normalizePrices"
 		return Catalog.NormalizePrices(json(RawKey))
 	if op is "normalizeJoints"
 		return Catalog.NormalizeJoints(json("list"))
 	if op is "normalizeCatalog"
 		return Catalog.NormalizeCatalog(json(RawKey))
-	op is PriceOp then ShopPrice.Quote(json("state"), json("prices")) else HandleMedia(op, json)
-HandleMedia(op Text, json Json) Text
-	LukeWeb.HandleMedia("badOp", Json("{}")) is "{\"error\":\"badOp\"}"
+	op is PriceOp then ShopPrice.Quote(json("state"), json("prices")) else HandleCameraAndVoice(op, json)
+HandleCameraAndVoice(op Text, json Json) Text
+	LukeWeb.HandleCameraAndVoice("badOp", Json("{}")) is "{\"error\":\"badOp\"}"
 	if op is "tagHit"
 		return CameraDetection.TagHit(json(RawKey), json("width") to Number, json("height") to Number)
 	op is VoiceOp then VoiceCommand(json("results")).Parse else HandleAssembly(op, json)
@@ -88,33 +85,24 @@ HandleAssembly(op Text, json Json) Text
 		return JsonWriter.Object.Quote(AssemblyLogic(json("reason") to Text).CloseNote(json("code") to Number))
 	if op is "tidySpeech"
 		return JsonWriter.Object.Quote(SpeechTidy(json(TextKey) to Text).TidySpeech)
-	HandleAssemblyMore(op, json)
-HandleAssemblyMore(op Text, json Json) Text
-	LukeWeb.HandleAssemblyMore("findStepIndex", Json("{\"target\":99}")) is "14"
+	HandleLiveChat(op, json)
+HandleLiveChat(op Text, json Json) Text
+	LukeWeb.HandleLiveChat("findStepIndex", Json("{\"target\":99}")) is "14"
 	if op is "joinTranscript"
 		return JsonWriter.Object.Quote(SpeechTidy(json("prev") to Text).JoinTranscript(json("chunk") to Text))
 	if op is "classifySpeech"
 		return AssemblyLogic(json(TextKey) to Text).ClassifySpeech
 	if op is "handleLiveTools"
 		return AssemblyLogic("").HandleTools(json("toolCall"))
-	op is "findStepIndex" then AssemblyPrompt.FindIndex(json("target")) to Text else HandlePromptAndAudio(op, json)
-HandlePromptAndAudio(op Text, json Json) Text
-	LukeWeb.HandlePromptAndAudio("badOp", Json("{}")) is "{\"error\":\"badOp\"}"
+	op is "findStepIndex" then AssemblyPrompt.FindIndex(json("target")) to Text else HandlePrompt(op, json)
+HandlePrompt(op Text, json Json) Text
+	LukeWeb.HandlePrompt("badOp", Json("{}")) is "{\"error\":\"badOp\"}"
 	if op is "stepHint"
 		return JsonWriter.Object.Quote(AssemblyPrompt(json(StepKey) to Number).Hint(json(LocaleKey) to Text))
-	if op is "stepScript"
-		return JsonWriter.Object.Quote(AssemblyPrompt(0).Script(json(StepKey) to Text, json(LocaleKey) to Text))
-	if op is "downsample"
-		return AudioCall(json).Downsample(json(FromRateKey) to Number, json(ToRateKey) to Number)
-	if op is "floatToPcm16"
-		return AudioCall(json).FloatToPcm16
-	op is "resampleLinear" then AudioResample(json) else JsonWriter.Object.With(ErrorKey, op).text
-AudioCall(json Json) AssemblyAudio
-	LukeWeb.AudioCall(Json("{\"samples\":[]}")).samples.text is "[]"
-	AssemblyAudio(json(SamplesKey))
-AudioResample(json Json) Text
-	LukeWeb.AudioResample(Json("{\"samples\":[0,1],\"fromRate\":24000,\"toRate\":48000}")).IndexOf("0.5") > 0
-	AudioCall(json).ResampleLinear(json(FromRateKey) to Number, json(ToRateKey) to Number)
+	op is "stepScript" then StepScript(json) else JsonWriter.Object.With(ErrorKey, op).text
+StepScript(json Json) Text
+	LukeWeb.StepScript(Json("{\"step\":\"1\",\"locale\":\"en\"}")).StartsWith("\"")
+	JsonWriter.Object.Quote(AssemblyPrompt(0).Script(json(StepKey) to Text, json(LocaleKey) to Text))
 HandlePose(op Text, json Json) Text
 	LukeWeb.HandlePose("stops", Json("{\"position\":null}")).IndexOf("Stop") > 0
 	pos = json(PosKey)

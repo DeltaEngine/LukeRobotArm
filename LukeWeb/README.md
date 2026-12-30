@@ -17,7 +17,8 @@ Only the robot firmware knows the arm lengths (`/parameters`). No arm lengths ar
 | `SpeechTidy` | speech transcript cleanup (`String@` stripping, spacing, punctuation) and joining |
 | `AssemblyPrompt` | localized step hints, step index lookup, and assembly voice script lookup |
 | `AssemblyScript` | verbatim assembly step prompt text lookup table |
-| `AssemblyAudio` | mic downsampling, PCM16 byte encoding, and linear audio resampling |
 | `LukeWeb` | JSON-line bridge (`Process.InputLine` / `logger.Log`) for the browser and parity tests |
+
+Sound is not here: microphone downsampling, PCM16 bytes and voice resampling stay TypeScript on typed arrays in `lukerobotarm.com/src/assembly/pcm.ts`. As JSON text through this bridge one microphone buffer of 85 ms took 72 ms and 0.4 s of voice took 5 s; `scripts/parity-assembly.mjs` holds the time limit.
 
 The page never asks this WASM for a stop: `lukerobotarm.com/src/robotHttp.ts` builds it in plain TypeScript, so that it works when the WASM is missing, late or broken. `npm run stop-check` in `lukerobotarm.com` runs the stop without the WASM and compares its `stops` and `isStop` with the ones here. An Error while answering one line is the answer `{"error":"<name>"}`, the next line is answered as usual.

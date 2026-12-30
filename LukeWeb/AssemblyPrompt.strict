@@ -1,5 +1,5 @@
 has step Number
-constant Fourteen = 14
+constant LastStep = 14
 constant Step13 = 13
 constant Step14 = 14
 constant StepKey13 = "13"
@@ -31,11 +31,11 @@ constant FrHint14A = "Ouvrez les param" + Character(232) + "tres Wi-Fi de votre 
 constant FrHint14 = FrHint14A + "r" + Character(233) + "seau Luke-<id>, ce qui ouvrira automatiquement http://4.3.2.1 pour configurer votre Wi-Fi."
 FindIndex(target Json) Number
 	AssemblyPrompt.FindIndex(Json("-3")) is 0
-	AssemblyPrompt.FindIndex(Json("99")) is Fourteen
-	AssemblyPrompt.FindIndex(Json("\"wifi\"")) is Fourteen
+	AssemblyPrompt.FindIndex(Json("99")) is LastStep
+	AssemblyPrompt.FindIndex(Json("\"wifi\"")) is LastStep
 	if IsJsonInt(target.text.Trim)
 		num = target to Number
-		return num < 0 then 0 else num.Minimum(Fourteen)
+		return num < 0 then 0 else num.Minimum(LastStep)
 	id = AssemblyLogic(target to Text).SectionId
 	for StepIds
 		if value is id
