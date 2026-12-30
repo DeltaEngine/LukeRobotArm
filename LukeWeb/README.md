@@ -11,4 +11,5 @@ Only the robot firmware knows the arm lengths (`/parameters`). No arm lengths ar
 | `Discovery` | validates `Luke-<id>.local`, private IPv4 and `/.well-known/luke` identity JSON |
 | `Catalog` | catalog seed, price and joint normalization, currency formatting |
 | `ShopPrice` | shop configurator quote calculation and itemized breakdown lines |
+| `CameraDetection` | post-camera tag corner size, pinhole distance and pixel center offset |
 | `LukeWeb` | JSON-line bridge (`Process.InputLine` / `logger.Log`) for the browser and parity tests |

@@ -1,0 +1,66 @@
+constant KnownTagMm = 80
+constant FocalPx = 500
+constant MmPerMeter = 1000
+constant Half = 0.5
+constant CornersCount = 4
+constant XKey = "x"
+constant YKey = "y"
+constant CornersKey = "corners"
+constant CenterKey = "center"
+constant NullText = "null"
+constant SampleCorners = "[{\"x\":100,\"y\":100},{\"x\":180,\"y\":100},{\"x\":180,\"y\":180},{\"x\":100,\"y\":180}]"
+constant SampleHit = Json("{\"id\":6,\"corners\":" + SampleCorners + "}")
+PointOf(item Json) Vector2
+	CameraDetection.PointOf(Json("{\"x\":3,\"y\":4}")) is Vector2(3, 4)
+	Vector2(item(XKey) to Number, item(YKey) to Number)
+TagSizePx(corners Jsons) Number
+	CameraDetection.TagSizePx(Json(SampleCorners).Elements) is 80
+	edge1 = PointOf(corners(0)).DistanceTo(PointOf(corners(1)))
+	(edge1 + PointOf(corners(1)).DistanceTo(PointOf(corners(2)))) / 2
+EstimateDistanceMm(pixelSize Number) Number
+	CameraDetection.EstimateDistanceMm(80) is 500
+	(KnownTagMm * FocalPx) / pixelSize
+CenterPoint(raw Json, corners Jsons) Vector2
+	CameraDetection.CenterPoint(SampleHit, SampleHit(CornersKey).Elements) is Vector2(140, 140)
+	if raw(CenterKey).text.Trim.StartsWith("{")
+		return PointOf(raw(CenterKey))
+	mutable sumX = 0
+	mutable sumY = 0
+	for corners
+		point = PointOf(value)
+		sumX = sumX + point.X
+		sumY = sumY + point.Y
+	Vector2(sumX / corners.Length, sumY / corners.Length)
+DistanceMm(raw Json, corners Jsons) Number
+	CameraDetection.DistanceMm(SampleHit, SampleHit(CornersKey).Elements) is 500
+	CameraDetection.DistanceMm(Json("{\"pose\":{\"t\":[0,0,-0.5]}}"), SampleHit(CornersKey).Elements) is 500
+	pose = raw("pose")("t").Elements
+	if pose.Length >= 3 and Catalog.IsJsonNumber(pose(2))
+		return (pose(2) to Number).Absolute * MmPerMeter
+	EstimateDistanceMm(TagSizePx(corners))
+RoundHalfUp(amount Number) Number
+	CameraDetection.RoundHalfUp(2.5) is 3 and CameraDetection.RoundHalfUp(-1.5) is -1
+	(amount + Half).Floor
+WritePoints(corners Jsons) JsonWriter
+	CameraDetection.WritePoints(SampleHit(CornersKey).Elements).text.StartsWith("[{\"x\":100")
+	mutable list = JsonWriter.Array
+	for corners
+		point = PointOf(value)
+		list = list.With(JsonWriter.Object.With(XKey, point.X).With(YKey, point.Y))
+	list
+TagHit(raw Json, width Number, height Number) Text
+	CameraDetection.TagHit(SampleHit, 640, 480).IndexOf("\"mm\":500") > 0
+	CameraDetection.TagHit(Json(NullText), 640, 480) is NullText
+	if raw.text.Trim.StartsWith("{") is false
+		return NullText
+	corners = raw(CornersKey).Elements
+	if corners.Length < CornersCount
+		return NullText
+	center = CenterPoint(raw, corners)
+	dist = DistanceMm(raw, corners)
+	mm = RoundHalfUp(dist)
+	head = JsonWriter.Object.With("id", Catalog.IsJsonNumber(raw("id")) then raw("id") to Number else 0)
+	centerObj = JsonWriter.Object.With(XKey, center.X).With(YKey, center.Y)
+	body = head.With(CornersKey, WritePoints(corners)).With(CenterKey, centerObj)
+	tail = body.With("distanceMm", dist).With("mm", mm).With("cm", RoundHalfUp(mm / 10))
+	tail.With("offsetX", RoundHalfUp(center.X - width / 2)).With("offsetY", RoundHalfUp(height / 2 - center.Y)).text

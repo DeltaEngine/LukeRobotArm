@@ -1,5 +1,6 @@
 // @ts-ignore — js-aruco ships no types
 import { AR } from 'js-aruco';
+import { callStrict } from '../strictBridge.ts';
 import html from './Camera.html?raw';
 import { loadPage } from './loadPage';
 
@@ -10,6 +11,10 @@ type TagHit = {
   corners: Array<{ x: number; y: number }>;
   center: { x: number; y: number };
   distanceMm: number;
+  mm: number;
+  cm: number;
+  offsetX: number;
+  offsetY: number;
 };
 
 export default function Camera() {
@@ -158,29 +163,8 @@ function createSession(root: HTMLElement) {
     return gray;
   }
 
-  function tagSizePx(corners: Array<{ x: number; y: number }>): number {
-    const edge1 = Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y);
-    const edge2 = Math.hypot(corners[2].x - corners[1].x, corners[2].y - corners[1].y);
-    return (edge1 + edge2) / 2;
-  }
-
-  function estimateDistanceMm(pixelSize: number): number {
-    const knownTagMm = 80;
-    const focalPx = 500;
-    return (knownTagMm * focalPx) / pixelSize;
-  }
-
-  function asHit(raw: any): TagHit | null {
-    const corners = raw?.corners;
-    if (!corners || corners.length < 4) return null;
-    const pts = corners.map((c: any) => ({ x: c.x, y: c.y }));
-    const center = raw.center ?? {
-      x: (pts[0].x + pts[1].x + pts[2].x + pts[3].x) / 4,
-      y: (pts[0].y + pts[1].y + pts[2].y + pts[3].y) / 4,
-    };
-    const poseZ = raw.pose?.t?.[2];
-    const distanceMm = typeof poseZ === 'number' ? Math.abs(poseZ) * 1000 : estimateDistanceMm(tagSizePx(pts));
-    return { id: raw.id ?? 0, corners: pts, center, distanceMm };
+  function asHit(raw: any, width: number, height: number): TagHit | null {
+    return callStrict<TagHit | null>({ op: 'tagHit', raw: raw ?? null, width, height });
   }
 
   function drawHit(ctx: CanvasRenderingContext2D, hit: TagHit) {
@@ -200,16 +184,13 @@ function createSession(root: HTMLElement) {
     ctx.fillText(`ID: ${hit.id}`, hit.center.x + 10, hit.center.y - 10);
   }
 
-  function showHit(hit: TagHit, cvs: HTMLCanvasElement) {
-    const mm = Math.round(hit.distanceMm);
-    const offsetX = Math.round(hit.center.x - cvs.width / 2);
-    const offsetY = Math.round(cvs.height / 2 - hit.center.y);
+  function showHit(hit: TagHit) {
     setStatus(`${mode === 'apriltag' ? 'AprilTag' : 'ArUco'} ID:${hit.id} detected`, true);
     setDetails(
       `Marker ID: ${hit.id}<br>` +
-      `Distance: ${Math.round(mm / 10)} cm (${mm} mm)<br>` +
+      `Distance: ${hit.cm} cm (${hit.mm} mm)<br>` +
       `Pixel: (${Math.round(hit.center.x)}, ${Math.round(hit.center.y)})<br>` +
-      `Offset: X ${offsetX > 0 ? '+' : ''}${offsetX}px, Y ${offsetY > 0 ? '+' : ''}${offsetY}px`,
+      `Offset: X ${hit.offsetX > 0 ? '+' : ''}${hit.offsetX}px, Y ${hit.offsetY > 0 ? '+' : ''}${hit.offsetY}px`,
     );
   }
 
@@ -232,16 +213,16 @@ function createSession(root: HTMLElement) {
           if (mode === 'apriltag') {
             const gray = toGray(ctx.getImageData(0, 0, cvs.width, cvs.height));
             const detections = await detectAprilTags(gray, cvs.width, cvs.height);
-            hit = detections.length ? asHit(detections[0]) : null;
+            hit = detections.length ? asHit(detections[0], cvs.width, cvs.height) : null;
           } else if (arucoDetector) {
             const markers = arucoDetector.detect(ctx.getImageData(0, 0, cvs.width, cvs.height));
-            hit = markers?.length ? asHit(markers[0]) : null;
+            hit = markers?.length ? asHit(markers[0], cvs.width, cvs.height) : null;
           }
           if (destroyed) return;
           ctx.drawImage(vid, 0, 0, cvs.width, cvs.height);
           if (hit) {
             drawHit(ctx, hit);
-            showHit(hit, cvs);
+            showHit(hit);
           } else {
             setStatus(mode === 'apriltag'
               ? 'Looking for AprilTag circle21h7…'

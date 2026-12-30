@@ -62,7 +62,12 @@ HandleShopMore(op Text, json Json) Text
 		return Catalog.NormalizeJoints(json("list"))
 	if op is "normalizeCatalog"
 		return Catalog.NormalizeCatalog(json(RawKey))
-	op is PriceOp then ShopPrice.Quote(json("state"), json("prices")) else JsonWriter.Object.With(ErrorKey, op).text
+	op is PriceOp then ShopPrice.Quote(json("state"), json("prices")) else HandleMedia(op, json)
+HandleMedia(op Text, json Json) Text
+	LukeWeb.HandleMedia("badOp", Json("{}")) is "{\"error\":\"badOp\"}"
+	if op is "tagHit"
+		return CameraDetection.TagHit(json(RawKey), json("width") to Number, json("height") to Number)
+	JsonWriter.Object.With(ErrorKey, op).text
 HandlePose(op Text, json Json) Text
 	LukeWeb.HandlePose("stops", Json("{\"position\":null}")).IndexOf("Stop") > 0
 	pos = json(PosKey)
