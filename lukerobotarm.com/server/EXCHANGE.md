@@ -85,6 +85,15 @@ second rule, it only writes the error mode `DetailedLocalOnly` for the site.
 
 ## 4. Later: the Strict chat server instead of luke-chat.mjs
 
+**Not yet (trial of 2026-12-31).** Under a memory limit of 0.25 GB `LukeChat.exe` answered right and in 2 to 3 ms,
+but it ended at the limit after 65 to 151 minutes as soon as one request in a hundred was a too large one, and
+about 2,200 ordinary POST requests with a body of 8 KB end it in under a minute, also with the voice off. With
+ordinary visitors only it stayed at 59 MB. Its memory is given back too late, see `LukeChat/README.md`. Do the
+steps below only after that is repaired and a new trial of some hours stays flat. With `LUKE_MONGO_URL` set two
+more things count: the price program is started every 30 seconds and its memory (about 95 MB) counts into the
+same limit, and while Windows starts it nobody is answered (3 ms usually, seconds at times). Servers of the
+trial that start it answered nobody for 14 and 22 s once each, the one without a database never.
+
 `LukeChat.exe` answers on port 8788 unless `LUKE_CHAT_PORT` says otherwise, so it can run beside the live one.
 
 1. `strict build LukeChat/LukeChat.strict`, then `npm run chat-server-check` in `lukerobotarm.com`.
