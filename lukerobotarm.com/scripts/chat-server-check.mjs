@@ -121,7 +121,7 @@ const steps = [
   { name: 'the token service fails, then works', plan: [server500], request: ['POST', '/api/luke-session', { userId: 'jana-0010' }, from('203.0.113.10')] },
   { name: 'locked setup refused -> 502, never unlocked', plan: [[400, '{"error":{"message":"bad setup"}}']], request: ['POST', '/api/luke-session', { userId: 'karl-0011' }, from('203.0.113.11')] },
   { name: 'it fails every time', plan: [server500, server500], request: ['POST', '/api/luke-session', { userId: 'lena-0012' }, from('203.0.113.12')] },
-  { name: 'after the failure the visitor has used the day', request: ['POST', '/api/luke-session', { userId: 'lena-0012' }, from('203.0.113.12')] },
+  { name: 'after the failure the visitor has not used the day', request: ['POST', '/api/luke-session', { userId: 'lena-0012' }, from('203.0.113.12')] },
   { name: 'it refuses the key', plan: [[403, '{"error":{"message":"API key not valid"}}']], request: ['POST', '/api/luke-session', { userId: 'mona-0013' }, from('203.0.113.13')] },
   { name: 'an answer without a token', plan: [[200, '{}']], request: ['POST', '/api/luke-session', { userId: 'nico-0014' }, from('203.0.113.14')] },
   { name: 'an answer that is no JSON', plan: [[200, '<html>busy</html>']], request: ['POST', '/api/luke-session', { userId: 'olga-0015' }, from('203.0.113.15')] },
@@ -129,6 +129,14 @@ const steps = [
   // IIS writes address:port, and an IPv6 visitor has a whole network of addresses: neither makes a new visitor.
   ...['203.0.113.20:50001', '203.0.113.20:50002', '203.0.113.20:50003', '203.0.113.20:50004', '[2001:db8:1:2::9]:50001', '[2001:db8:1:2:a:b:c:d]:50002', '2001:DB8:1:2::1', '[2001:db8:1:2:1:1:1:1]:50003', '[2001:db8:1:3::9]:50001']
     .map((address, index) => ({ name: `visitor ${index} from ${address}`, request: ['POST', '/api/luke-session', { userId: `port-00${20 + index}` }, from(address)] })),
+  // Who only lost the connection keeps the session when the token service fails, and every token counts: 12 a day.
+  { name: 'a session to reconnect', request: ['POST', '/api/luke-session', { userId: 'tess-0040' }, from('203.0.113.40')] },
+  { name: 'the reconnect fails at the token service', plan: [server500, server500], request: ['POST', '/api/luke-session', { userId: 'tess-0040' }, from('203.0.113.40')] },
+  ...Array.from({ length: 10 }, (_, index) => ({ name: `reconnect ${index + 1} after the failure`, request: ['POST', '/api/luke-session', { userId: 'tess-0040' }, from('203.0.113.40')] })),
+  { name: 'the 13th token of the day', request: ['POST', '/api/luke-session', { userId: 'tess-0040' }, from('203.0.113.40')] },
+  // New visitor names do not help while the token service refuses: a network gets 36 tokens a day.
+  ...Array.from({ length: 36 }, (_, index) => ({ name: `refused token ${index + 1} of a network`, plan: [[400, '{"error":{"message":"bad setup"}}']], request: ['POST', '/api/luke-session', { userId: `name-${index}` }, from('203.0.113.41')] })),
+  { name: 'the 37th token of a network', request: ['POST', '/api/luke-session', { userId: 'name-36' }, from('203.0.113.41')] },
 ];
 async function run(caller) {
   plan.length = asked.length = tokens = 0;
@@ -166,8 +174,10 @@ function same(actual, expected, name) {
 }
 for (const [index, answer] of strict.answers.entries()) same(answer, old.answers[index], answer.name);
 same(strict.asked, old.asked, 'what the token service was asked');
-assert.deepEqual(strict.answers.map(({ status }) => status), [200, 200, 204, 429, 200, 200, 429, 200, 429, 200, 400, 400, 200, 200, 200, 200, 200, 200, 200, 204, 403, 204, 404, 404, 200, 502, 502, 429, 502, 502, 502, 502, 200, 200, 200, 429, 200, 200, 200, 429, 200]);
+assert.deepEqual(strict.answers.map(({ status }) => status), [200, 200, 204, 429, 200, 200, 429, 200, 429, 200, 400, 400, 200, 200, 200, 200, 200, 200, 200, 204, 403, 204, 404, 404, 200, 502, 502, 200, 502, 502, 502, 502, 200, 200, 200, 429, 200, 200, 200, 429, 200,
+  200, 502, ...Array(10).fill(200), 429, ...Array(36).fill(502), 429]);
 assert.ok(strict.asked.every(({ body }) => Boolean(body.bidiGenerateContentSetup)), 'never mint unlocked token');
+assert.deepEqual(strict.answers.filter(({ status }) => status === 429).slice(-2).map(({ json }) => json.error), ['Luke was started too often today', 'Luke was started too often from this network today']);
 let comparisons = strict.answers.length + strict.asked.length;
 
 // 2. No request ends the server, none gets more than 64 KB into its memory, none makes the others wait.

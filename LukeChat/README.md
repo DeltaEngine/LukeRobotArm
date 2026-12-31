@@ -9,7 +9,7 @@ Build native binary: `strict build LukeChat/LukeChat.strict`
 
 | Type | What it does |
 | --- | --- |
-| `SessionLimits` | release/debug session limits and 24-hour user/IP rate-limit slots |
+| `SessionLimits` | release/debug session limits, 24-hour user/IP rate-limit slots, the tokens asked for per visitor and network, a slot given back when Google gives no token |
 | `LiveSetup` | Gemini Live `bidiGenerateContentSetup` payload, prompt substitution, health check JSON |
 | `ChatHttp` | HTTP request parsing, query/header backup extraction, URL encoding/decoding, route matching |
 | `ChatCors` | trusted-proxy `X-Forwarded-For` handling, own pages only as origin (http and https), response framing |

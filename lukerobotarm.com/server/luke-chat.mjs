@@ -20,12 +20,16 @@ const RELEASE = {
   sessionMs: 45 * 60 * 1000,
   userPerDay: 1,
   ipPerDay: 3,
+  // Tokens one visitor may ask for in a day, a network ipPerDay times as many. Every reconnect asks for one:
+  // a voice connection lasts about ten minutes, so 45 minutes take five, the rest is for reloads and lost connections.
+  tokensPerDay: 12,
   maxOutputTokens: 1024,
 };
 const DEBUG = {
   sessionMs: 30 * 60 * 1000,
   userPerDay: 20,
   ipPerDay: 50,
+  tokensPerDay: 200,
   maxOutputTokens: 2048,
 };
 
@@ -58,8 +62,10 @@ function prune(list, now) {
 }
 
 /**
+ * `asked` holds the tokens asked for, by visitor and by network: without it a visitor who reconnects inside the
+ * session time gets a new token every time, without end.
  * @param {{ userId: string, ip: string, now?: number, debug: boolean }} q
- * @param {{ users: Map<string, Hit[]>, ips: Map<string, Hit[]>, active: Map<string, number> }} store
+ * @param {{ users: Map<string, Hit[]>, ips: Map<string, Hit[]>, active: Map<string, number>, asked?: Map<string, Hit[]> }} store
  */
 export function takeSessionSlot(q, store) {
   const now = q.now ?? Date.now();
@@ -68,6 +74,25 @@ export function takeSessionSlot(q, store) {
   const ip = String(q.ip || 'unknown').slice(0, 64);
   if (!userId) return { ok: false, status: 400, error: 'Missing user id', lim };
 
+  const asked = (store.asked ??= new Map());
+  const [byUser, byNetwork] = [`user ${userId}`, `network ${ip}`];
+  const userAsked = prune(asked.get(byUser) || [], now);
+  const networkAsked = prune(asked.get(byNetwork) || [], now);
+  if (userAsked.length >= lim.tokensPerDay) {
+    return { ok: false, status: 429, error: 'Luke was started too often today', lim };
+  }
+  if (networkAsked.length >= lim.tokensPerDay * lim.ipPerDay) {
+    return { ok: false, status: 429, error: 'Luke was started too often from this network today', lim };
+  }
+  const slot = sessionSlot(userId, ip, now, lim, store);
+  if (!slot.ok) return slot;
+  // Also a token Google then refuses counts: asking costs a request to Google either way.
+  asked.set(byUser, [...userAsked, { at: now }]);
+  asked.set(byNetwork, [...networkAsked, { at: now }]);
+  return slot;
+}
+
+function sessionSlot(userId, ip, now, lim, store) {
   const activeUntil = store.active.get(userId) || 0;
   if (activeUntil > now) {
     store.active.set(userId, now + lim.sessionMs);
@@ -95,10 +120,26 @@ export function endSessionSlot(userId, store) {
   store.active.delete(String(userId || '').slice(0, 64));
 }
 
+/**
+ * Google gave no token for the slot taken at `now`: a new session is given back, the visitor has not used the day.
+ * A reconnect keeps its slot, so who only lost the connection can go on. What was asked for stays counted.
+ * @param {{ userId: string, ip: string, now: number }} q
+ */
+export function returnSessionSlot(q, store) {
+  const userId = String(q.userId || '').slice(0, 64);
+  const ip = String(q.ip || 'unknown').slice(0, 64);
+  const userHits = store.users.get(userId) || [];
+  if (!userHits.some((hit) => hit.at === q.now)) return; // a reconnect: no session was taken at that time
+  store.users.set(userId, userHits.filter((hit) => hit.at !== q.now));
+  store.ips.set(ip, (store.ips.get(ip) || []).filter((hit) => hit.at !== q.now));
+  store.active.delete(userId);
+}
+
 const store = {
   users: new Map(),
   ips: new Map(),
   active: new Map(),
+  asked: new Map(),
 };
 
 export function liveSetup(lang, maxOutputTokens, resumeHandle = '') {
@@ -215,7 +256,8 @@ export async function handleLukeSession(body, env) {
   }
   const userId = String(body?.userId || '').trim().slice(0, 64);
   const lang = String(body?.lang || 'en').slice(0, 16);
-  const slot = takeSessionSlot({ userId, ip: env.ip || 'unknown', debug: !!env.debug }, store);
+  const taken = { userId, ip: env.ip || 'unknown', debug: !!env.debug, now: Date.now() };
+  const slot = takeSessionSlot(taken, store);
   if (!slot.ok) {
     console.warn('[luke-session] limit', slot.error, { userId, ip: env.ip });
     return { status: slot.status, json: { error: slot.error } };
@@ -241,14 +283,14 @@ export async function handleLukeSession(body, env) {
   });
 
   if (!minted.ok) {
-    endSessionSlot(userId, store);
+    returnSessionSlot(taken, store);
     console.error('[luke-session] token mint failed', minted.status, minted.raw.slice(0, 800));
     return { status: 502, json: { error: failMsg(env.debug, minted.status, minted.raw) } };
   }
 
   const token = minted.data?.name;
   if (!token) {
-    endSessionSlot(userId, store);
+    returnSessionSlot(taken, store);
     console.error('[luke-session] token response had no name', minted.raw.slice(0, 800));
     return { status: 502, json: { error: failMsg(env.debug, 502, minted.raw) } };
   }
@@ -451,6 +493,28 @@ if (process.argv.includes('--self-check')) {
   assert(takeSessionSlot({ userId: 'u', ip: '1', now: 1, debug: true }, s3).ok, 'debug 1');
   endSessionSlot('u', s3);
   assert(takeSessionSlot({ userId: 'u', ip: '1', now: 2, debug: true }, s3).ok, 'debug allows another user session');
+
+  // Every token counts, also a reconnect inside the session time: the 13th of a day is refused, a day later it is not.
+  const s4 = { users: new Map(), ips: new Map(), active: new Map() };
+  for (let token = 1; token <= 12; token++) assert(takeSessionSlot({ userId: 'u', ip: '1', now: token, debug: false }, s4).ok, `token ${token}`);
+  const thirteenth = takeSessionSlot({ userId: 'u', ip: '1', now: 13, debug: false }, s4);
+  assert(thirteenth.status === 429 && thirteenth.error === 'Luke was started too often today', 'the 13th token of a day is refused');
+  assert(takeSessionSlot({ userId: 'u', ip: '1', now: 13 + DAY_MS, debug: false }, s4).ok, 'a day later the visitor may start again');
+  const asked = (count) => ({ users: new Map(), ips: new Map(), active: new Map(), asked: new Map([['network 1', Array.from({ length: count }, () => ({ at: 1 }))]]) });
+  assert(takeSessionSlot({ userId: 'u', ip: '1', now: 2, debug: false }, asked(35)).ok, 'the 36th token of a network');
+  const network = takeSessionSlot({ userId: 'u', ip: '1', now: 2, debug: false }, asked(36));
+  assert(network.status === 429 && /from this network/.test(network.error), 'a network gets three times the tokens of a visitor');
+
+  // Google gives no token: a new session is given back, a reconnect keeps its slot, what was asked for stays counted.
+  const s5 = { users: new Map(), ips: new Map(), active: new Map() };
+  takeSessionSlot({ userId: 'u', ip: '1', now: 1, debug: false }, s5);
+  returnSessionSlot({ userId: 'u', ip: '1', now: 1 }, s5);
+  const afterFailure = takeSessionSlot({ userId: 'u', ip: '1', now: 2, debug: false }, s5);
+  assert(afterFailure.ok && !afterFailure.reconnect && s5.ips.get('1').length === 1, 'Google failed: the visitor has not used the day');
+  takeSessionSlot({ userId: 'u', ip: '1', now: 3, debug: false }, s5);
+  returnSessionSlot({ userId: 'u', ip: '1', now: 3 }, s5);
+  assert(takeSessionSlot({ userId: 'u', ip: '1', now: 4, debug: false }, s5).reconnect, 'Google failed on a reconnect: the session goes on');
+  assert(s5.asked.get('user u').length === 4, 'what was asked for stays counted');
 
   assert(limitsFor(false).sessionMs === 45 * 60 * 1000, 'release session covers a slow assembly');
   assert(liveSetup('en', 1, 'abc-123').sessionResumption.handle === 'abc-123', 'resume handle passed on');

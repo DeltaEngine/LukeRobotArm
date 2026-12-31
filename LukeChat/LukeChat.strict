@@ -30,6 +30,8 @@ constant OptionsMethod = "OPTIONS"
 constant TokensKey = "maxOutputTokens"
 constant SessionMsKey = "sessionMs"
 constant PathKey = "path"
+constant IpKey = "ip"
+constant TakenKey = "takenAt"
 constant GetMethod = "GET"
 constant PostMethod = "POST"
 constant SessionEndSuffix = "/luke-session/end"
@@ -84,7 +86,7 @@ CompletePending(done TokenPending) LukeChat slow
 	token = SessionToken(config).Token(done.Response)
 	if token is not ""
 		return FinishSuccess(done, token)
-	nextStore = store.End(done.meta(UserIdKey) to Text)
+	nextStore = store.GiveBack(done.meta(UserIdKey) to Text, done.meta(IpKey) to Text, done.meta(TakenKey) to Number)
 	errBody = SessionToken(config).Failure(done.Response, setupHelper)
 	done.caller.Finish(ChatCors.FormatReply(HttpBadGateway, errBody, false, done.meta(OriginKey) to Text))
 	logger.Log(LogLine(PostMethod, done.meta(PathKey) to Text, HttpBadGateway))
@@ -167,8 +169,9 @@ StartAsyncMint(caller Caller, req ChatHttp, fields Json, nextStore SessionLimits
 	allowed = ChatCors.AllowedOrigin(req.Header(OriginKey), config.IsDebug)
 	uid = (fields(UserIdKey) to Text).Trim
 	meta = JsonWriter.Object.With(UserIdKey, uid).With(OriginKey, allowed).With(SessionMsKey, sessionMs)
+	taken = meta.With(IpKey, ChatCors.ClientIp(req, LocalPeer)).With(TakenKey, nextStore.TakenAt(uid, config.IsDebug))
 	body = SessionToken(config).LockedBody(sessionMs, setup)
-	pending = TokenPending(caller, Json(meta.With(PathKey, req.Path).text), nextStore, setup, body).StartFirst(config)
+	pending = TokenPending(caller, Json(taken.With(PathKey, req.Path).text), nextStore, setup, body).StartFirst(config)
 	ChatOutcome(WithPending(pending, nextStore), HttpOk, "", false, allowed, pending)
 HandleHttp(raw Text) ChatOutcome slow
 	Initial("hi").HandleHttp("OPTIONS /api/luke-session HTTP/1.1\r\n\r\n").status is HttpNoContent

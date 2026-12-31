@@ -43,6 +43,13 @@ What the new program does differently: sessions are counted per visitor address 
 (`http` and `https`, with and without `www`, no `*`); a token is never given without the locked setup;
 a request body ends at 64 KB.
 
+Limits of a visitor online (`RELEASE` in `server/luke-chat.mjs`, the same numbers in `LukeChat/SessionLimits.strict`):
+one session a day, three sessions a day for a network, 45 minutes. Every reconnect inside the session asks for a
+new token and starts the 45 minutes again, so tokens are counted too: 12 a day for a visitor, 36 for a network,
+then the answer is 429 "Luke was started too often today". When Google gives no token the visitor keeps the
+session of the day (a reconnect keeps its slot, a new session is given back), the request stays counted.
+The chat server does not see when Google closes a voice connection later, as it did without credit.
+
 ## The voice of Ask Luke: off until `LUKE_VOICE=1`
 
 The voice costs credit at Google. Without credit every session ended after a second, so the voice is a switch
