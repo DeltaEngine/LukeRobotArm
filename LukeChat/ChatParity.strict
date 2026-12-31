@@ -1,0 +1,55 @@
+has logger
+has config EnvConfig
+has store SessionLimits
+has setupHelper LiveSetup
+constant ErrorKey = "error"
+constant UserIdKey = "userId"
+constant DebugKey = "debug"
+constant LangKey = "lang"
+constant TokensKey = "maxOutputTokens"
+constant UrlKey = "url"
+HandleLine(line Text) Text
+	Json(ChatParity.Initial("").HandleLine("{\"op\":\"limitsFor\",\"debug\":false}"))(TokensKey) to Number is 1024
+	json = Json(line)
+	op = json("op") to Text
+	if op is "limitsFor"
+		return SessionLimits.LimitsWriter(json(DebugKey).IsTrue).text
+	if op is "lukeHealth"
+		return setupHelper.HealthWriter(json("hasKey").IsTrue, json(DebugKey).IsTrue).text
+	if op is "promptFor"
+		return JsonWriter.Object.Quote(setupHelper.PromptFor(json(LangKey) to Text))
+	op is "liveSetup" then LiveSetupCall(json) else HandleRouteOrSeed(op, json)
+LiveSetupCall(json Json) Text
+	ChatParity.Initial("").LiveSetupCall(Json("{\"lang\":\"en\",\"maxOutputTokens\":1024}")).IndexOf("model") > 0
+	setupHelper.SetupWriter(json(LangKey) to Text, json(TokensKey) to Number, json("resumeHandle") to Text).text
+HandleRouteOrSeed(op Text, json Json) Text
+	ChatParity.Initial("").HandleRouteOrSeed("routes", Json("{\"url\":\"/api/catalog\"}")).IndexOf("true") > 0
+	if op is "routes"
+		return RouteFlags(json(UrlKey) to Text)
+	op is "seedCatalog" then Catalog.SeedCatalog.text else JsonWriter.Object.With(ErrorKey, op).text
+RouteFlags(targetUrl Text) Text
+	ChatParity.Initial("").RouteFlags("/api/catalog") is "{\"isLuke\":false,\"isCatalog\":true}"
+	base = JsonWriter.Object.With("isLuke", ChatHttp.IsLukeApi(targetUrl))
+	base.With("isCatalog", ChatHttp.IsCatalogApi(targetUrl)).text
+Run slow
+	mutable state = Initial(config.LoadPrompt)
+	mutable line = Process.InputLine
+	for as long as line is not ""
+		state = state.Step(line)
+		line = Process.InputLine
+Step(line Text) ChatParity slow
+	json = Json(line)
+	op = json("op") to Text
+	if op is "takeSlot"
+		updated = store.Take(json(UserIdKey) to Text, json("ip") to Text, json("now") to Number, json(DebugKey).IsTrue)
+		logger.Log(updated.Reply)
+		return ChatParity(logger, config, updated, setupHelper)
+	if op is "endSlot"
+		updated = store.End(json(UserIdKey) to Text)
+		logger.Log("{\"ok\":true}")
+		return ChatParity(logger, config, updated, setupHelper)
+	logger.Log(HandleLine(line))
+	value
+Initial(prompt Text) ChatParity
+	ChatParity.Initial("hi").store.Reply is ""
+	ChatParity(Logger, EnvConfig.Empty, SessionLimits.Empty, LiveSetup(prompt))

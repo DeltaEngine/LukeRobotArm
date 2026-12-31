@@ -2,15 +2,16 @@ has logger
 has config EnvConfig
 has store SessionLimits
 has setupHelper LiveSetup
+has catalogs = CatalogStore.Empty
+has pendings = List(TokenPending)
 constant WsScheme = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta."
 constant ConstrainedWsBase = WsScheme + "GenerativeService.BidiGenerateContentConstrained?access_token="
 constant LocalPeer = "127.0.0.1"
 constant LogLimit = 200
-constant NewSessMs = 60000
 constant HttpOk = 200
 constant HttpNoContent = 204
-constant HttpSuccessBound = 300
 constant HttpBad = 400
+constant HttpForbidden = 403
 constant HttpNotFound = 404
 constant HttpTimeout = 408
 constant HttpTooLarge = 413
@@ -22,62 +23,29 @@ constant ErrorKey = "error"
 constant UserIdKey = "userId"
 constant DebugKey = "debug"
 constant LangKey = "lang"
+constant OriginKey = "origin"
+constant DisallowedOriginMsg = "Origin not allowed"
+constant OptionsMethod = "OPTIONS"
 constant TokensKey = "maxOutputTokens"
 constant SessionMsKey = "sessionMs"
-constant UrlKey = "url"
+constant PathKey = "path"
 constant GetMethod = "GET"
 constant PostMethod = "POST"
 constant SessionEndSuffix = "/luke-session/end"
 constant SessionSuffix = "/luke-session"
 constant ChatSuffix = "/luke-chat"
-HandleParityLine(line Text) Text
-	Json(Initial("").HandleParityLine("{\"op\":\"limitsFor\",\"debug\":false}"))(TokensKey) to Number is 1024
-	json = Json(line)
-	op = json("op") to Text
-	if op is "limitsFor"
-		return SessionLimits.LimitsWriter(json(DebugKey).IsTrue).text
-	if op is "lukeHealth"
-		return setupHelper.HealthWriter(json("hasKey").IsTrue, json(DebugKey).IsTrue).text
-	if op is "promptFor"
-		return JsonWriter.Object.Quote(setupHelper.PromptFor(json(LangKey) to Text))
-	op is "liveSetup" then LiveSetupCall(json) else HandleRouteOrSeed(op, json)
-LiveSetupCall(json Json) Text
-	Initial("").LiveSetupCall(Json("{\"lang\":\"en\",\"maxOutputTokens\":1024}")).IndexOf("model") > 0
-	setupHelper.SetupWriter(json(LangKey) to Text, json(TokensKey) to Number, json("resumeHandle") to Text).text
-HandleRouteOrSeed(op Text, json Json) Text
-	Initial("").HandleRouteOrSeed("routes", Json("{\"url\":\"/api/catalog\"}")) is "{\"isLuke\":false,\"isCatalog\":true}"
-	if op is "routes"
-		return RouteFlags(json(UrlKey) to Text)
-	op is "seedCatalog" then Catalog.SeedCatalog.text else JsonWriter.Object.With(ErrorKey, op).text
-RouteFlags(targetUrl Text) Text
-	Initial("").RouteFlags("/api/catalog") is "{\"isLuke\":false,\"isCatalog\":true}"
-	base = JsonWriter.Object.With("isLuke", ChatHttp.IsLukeApi(targetUrl))
-	base.With("isCatalog", ChatHttp.IsCatalogApi(targetUrl)).text
-RunParity slow
-	mutable state = Initial(config.LoadPrompt)
-	mutable line = Process.InputLine
-	for as long as line is not ""
-		state = state.StepParity(line)
-		line = Process.InputLine
-StepParity(line Text) LukeChat slow
-	json = Json(line)
-	op = json("op") to Text
-	if op is "takeSlot"
-		updated = store.Take(json(UserIdKey) to Text, json("ip") to Text, json("now") to Number, json(DebugKey).IsTrue)
-		logger.Log(updated.Reply)
-		return LukeChat(logger, config, updated, setupHelper)
-	if op is "endSlot"
-		updated = store.End(json(UserIdKey) to Text)
-		logger.Log("{\"ok\":true}")
-		return LukeChat(logger, config, updated, setupHelper)
-	logger.Log(HandleParityLine(line))
-	value
 Initial(prompt Text) LukeChat
 	LukeChat.Initial("hi").store.Reply is ""
 	LukeChat(Logger, EnvConfig.Empty, SessionLimits.Empty, LiveSetup(prompt))
+WithPending(nextPending TokenPending, nextStore SessionLimits) LukeChat
+	Initial("").WithPending(TokenPending.None, SessionLimits.Empty).pendings.Length is 1
+	LukeChat(logger, config, nextStore, setupHelper, catalogs, pendings + nextPending)
+LogLine(method Text, path Text, status Number) Text
+	Initial("").LogLine(GetMethod, "/api/catalog", HttpOk).EndsWith("GET /api/catalog -> 200")
+	Time(Time.Now).Iso8601 + " " + method + " " + ChatCors.SafeLogPath(path) + " -> " + status
 Run slow
 	if Process.Variable("LUKE_PARITY") is "1"
-		return RunParity
+		return ChatParity(logger, EnvConfig.Load, SessionLimits.Empty, LiveSetup("")).Run
 	cfg = EnvConfig.Load
 	server = Socket.Local(cfg.Port)
 	if server is Error
@@ -92,7 +60,7 @@ ServeLoop(initial LukeChat, server Number) slow
 	for as long as true
 		callers = Caller.Read(Caller.Accept(server, callers))
 		now = Process.Elapsed
-		current = current.Answer(callers, now)
+		current = current.Answer(callers, now).PollPendings
 		callers = Caller.Keep(callers, now)
 Answer(callers Callers, now Number) LukeChat slow
 	mutable current = value
@@ -100,13 +68,44 @@ Answer(callers Callers, now Number) LukeChat slow
 		if value.IsDue(now)
 			current = current.Reply(value)
 	current
+PollPendings LukeChat slow
+	if pendings.Length is 0
+		return value
+	mutable remaining = List(TokenPending)
+	mutable next = LukeChat(logger, config, store, setupHelper, catalogs, List(TokenPending))
+	for pendings
+		stepped = value.Step(config)
+		if stepped.Done
+			next = next.CompletePending(stepped)
+		remaining = stepped.Done then remaining else remaining + stepped
+	LukeChat(logger, config, next.store, setupHelper, next.catalogs, remaining)
+CompletePending(done TokenPending) LukeChat slow
+	token = SessionToken(config).Token(done.Response)
+	if token is not ""
+		return FinishSuccess(done, token)
+	nextStore = store.End(done.meta(UserIdKey) to Text)
+	errBody = SessionToken(config).Failure(done.Response, setupHelper)
+	done.caller.Finish(ChatCors.FormatReply(HttpBadGateway, errBody, false, done.meta(OriginKey) to Text))
+	logger.Log(LogLine(PostMethod, done.meta(PathKey) to Text, HttpBadGateway))
+	LukeChat(logger, config, nextStore, setupHelper, catalogs, pendings)
+FinishSuccess(done TokenPending, token Text) LukeChat slow
+	wsUrl = ConstrainedWsBase + ChatHttp.UrlEncode(token)
+	base = JsonWriter.Object.With("token", token).With("wsUrl", wsUrl)
+	body = base.With(SessionMsKey, done.meta(SessionMsKey) to Number).With("setup", done.setup).text
+	done.caller.Finish(ChatCors.FormatReply(HttpOk, body, false, done.meta(OriginKey) to Text))
+	logger.Log(LogLine(PostMethod, done.meta(PathKey) to Text, HttpOk))
+	value
 Reply(caller Caller) LukeChat slow
 	outcome = Outcome(caller)
 	if outcome is Error
 		logger.Log("Request failed: " + Short(outcome.Name))
-		caller.Finish(ChatHttp.FormatReply(HttpBad, JsonWriter.Object.With(ErrorKey, "Bad request").text, false))
+		caller.Finish(ChatCors.FormatReply(HttpBad, JsonWriter.Object.With(ErrorKey, "Bad request").text, false, ""))
 		return value
-	caller.Finish(ChatHttp.FormatReply(outcome.status, outcome.body, outcome.noStore))
+	if outcome.pending.IsActive
+		return outcome.nextState
+	req = ChatHttp.Parse(caller.Request)
+	caller.Finish(ChatCors.FormatReply(outcome.status, outcome.body, outcome.noStore, outcome.origin))
+	logger.Log(LogLine(req.Method is "" then "-" else req.Method, req.Path, outcome.status))
 	outcome.nextState
 Short(text Text) Text
 	Initial("").Short("abc") is "abc"
@@ -119,51 +118,63 @@ Outcome(caller Caller) ChatOutcome slow
 	if caller.IsTooLarge
 		return ChatOutcome(value, HttpTooLarge, JsonWriter.Object.With(ErrorKey, "Request too large").text)
 	if caller.IsWhole
-		return HandleHttp(caller.Request, LocalPeer)
+		return HandleCaller(caller)
 	ChatOutcome(value, HttpTimeout, JsonWriter.Object.With(ErrorKey, "Request timeout").text)
-HandleHttp(raw Text, peerIp Text) ChatOutcome slow
-	Initial("hi").HandleHttp("OPTIONS /api/luke-session HTTP/1.1\r\n\r\n", "1.1.1.1").status is HttpNoContent
-	Initial("hi").HandleHttp("GET /api/catalog HTTP/1.1\r\n\r\n", "1.1.1.1").status is HttpOk
-	req = ChatHttp.Parse(raw)
-	if req.Method is "OPTIONS"
-		return ChatOutcome(value, HttpNoContent, "")
-	if ChatHttp.IsCatalogApi(req.Path)
-		if req.Method is not GetMethod
-			return ChatOutcome(value, HttpMethodNotAllowed, JsonWriter.Object.With(ErrorKey, "GET only").text)
-		catBody = JsonWriter.Object.With("catalog", Catalog.SeedCatalog).With("source", "seed").text
-		return ChatOutcome(value, HttpOk, catBody, true)
-	HandleLukeRoute(req, peerIp)
-HandleLukeRoute(req ChatHttp, peerIp Text) ChatOutcome slow
-	Initial("hi").HandleLukeRoute(ChatHttp.Parse("GET /api/luke-session HTTP/1.1\r\n\r\n"), "1.1.1.1").status is HttpOk
+HandleCaller(caller Caller) ChatOutcome slow
+	req = ChatHttp.Parse(caller.Request)
+	allowed = ChatCors.AllowedOrigin(req.Header(OriginKey), config.IsDebug)
+	if req.Header(OriginKey) is not "" and allowed is ""
+		return ChatOutcome(value, HttpForbidden, JsonWriter.Object.With(ErrorKey, DisallowedOriginMsg).text)
+	if req.Method is OptionsMethod
+		return ChatOutcome(value, HttpNoContent, "", false, allowed)
+	ChatHttp.IsCatalogApi(req.Path) then ServeCatalog(req, allowed) else HandleLukeRoute(caller, req, allowed)
+ServeCatalog(req ChatHttp, allowed Text) ChatOutcome slow
+	if req.Method is not GetMethod
+		errJson = JsonWriter.Object.With(ErrorKey, "GET only").text
+		return ChatOutcome(value, HttpMethodNotAllowed, errJson, false, allowed)
+	nextCat = catalogs.Refresh(config)
+	ChatOutcome(LukeChat(logger, config, store, setupHelper, nextCat, pendings), HttpOk, nextCat.Body, true, allowed)
+HandleLukeRoute(caller Caller, req ChatHttp, allowed Text) ChatOutcome slow
 	if req.Method is GetMethod and ChatHttp.IsLukeApi(req.Path)
-		return ChatOutcome(value, HttpOk, setupHelper.HealthWriter(config.ApiKey is not "", config.IsDebug).text)
+		health = setupHelper.HealthWriter(config.ApiKey is not "", config.IsDebug).text
+		return ChatOutcome(value, HttpOk, health, false, allowed)
 	fields = Json(req.FieldsJson)
 	if req.Method is PostMethod and req.Path.EndsWith(SessionEndSuffix)
-		return ChatOutcome(LukeChat(logger, config, store.End(fields(UserIdKey) to Text), setupHelper), HttpNoContent, "")
+		endState = LukeChat(logger, config, store.End(fields(UserIdKey) to Text), setupHelper, catalogs, pendings)
+		return ChatOutcome(endState, HttpNoContent, "", false, allowed)
 	if req.Method is PostMethod and (req.Path.EndsWith(SessionSuffix) or req.Path.EndsWith(ChatSuffix))
-		return CreateSession(fields, req.ClientIp(peerIp))
-	ChatOutcome(value, HttpNotFound, JsonWriter.Object.With(ErrorKey, "Not found").With(UrlKey, req.Path).text)
-CreateSession(fields Json, ip Text) ChatOutcome slow
+		return StartSession(caller, req, fields, allowed)
+	errJson = JsonWriter.Object.With(ErrorKey, "Not found").With("url", req.Path).text
+	ChatOutcome(value, HttpNotFound, errJson, false, allowed)
+StartSession(caller Caller, req ChatHttp, fields Json, allowed Text) ChatOutcome slow
 	if config.ApiKey is ""
-		return ChatOutcome(value, HttpServerError, JsonWriter.Object.With(ErrorKey, LiveSetup.KeyMissingError).text)
+		errJson = JsonWriter.Object.With(ErrorKey, LiveSetup.KeyMissingError).text
+		return ChatOutcome(value, HttpServerError, errJson, false, allowed)
+	ip = ChatCors.ClientIp(req, LocalPeer)
 	nextStore = store.Take((fields(UserIdKey) to Text).Trim, ip, (Time.Now * 1000).Floor, config.IsDebug)
 	res = Json(nextStore.Reply)
 	if res(OkResult).IsTrue is false
-		return ChatOutcome(value, res("status") to Number, JsonWriter.Object.With(ErrorKey, res(ErrorKey) to Text).text)
-	MintSession(fields, nextStore)
-MintSession(fields Json, nextStore SessionLimits) ChatOutcome slow
+		errJson = JsonWriter.Object.With(ErrorKey, res(ErrorKey) to Text).text
+		return ChatOutcome(value, res("status") to Number, errJson, false, allowed)
+	StartAsyncMint(caller, req, fields, nextStore)
+StartAsyncMint(caller Caller, req ChatHttp, fields Json, nextStore SessionLimits) ChatOutcome slow
 	lim = Json(nextStore.Reply)("lim")
 	sessionMs = lim(SessionMsKey) to Number
 	lang = fields(LangKey) to Text
 	setup = setupHelper.SetupWriter(lang is "" then "en" else lang, lim(TokensKey) to Number, fields("resume") to Text)
-	minted = SessionToken(config).Mint(sessionMs, setup)
-	token = SessionToken(config).Token(minted)
-	if token is not ""
-		return BuildSuccessOutcome(nextStore, token, sessionMs, setup)
-	rolledBack = LukeChat(logger, config, nextStore.End(fields(UserIdKey) to Text), setupHelper)
-	ChatOutcome(rolledBack, HttpBadGateway, SessionToken(config).Failure(minted, setupHelper))
-BuildSuccessOutcome(nextStore SessionLimits, token Text, sessionMs Number, setup JsonWriter) ChatOutcome
-	Initial("").BuildSuccessOutcome(SessionLimits.Empty, "t1", 1000, JsonWriter.Object).status is HttpOk
-	wsUrl = ConstrainedWsBase + ChatHttp.UrlEncode(token)
-	base = JsonWriter.Object.With("token", token).With("wsUrl", wsUrl).With(SessionMsKey, sessionMs)
-	ChatOutcome(LukeChat(logger, config, nextStore, setupHelper), HttpOk, base.With("setup", setup).text)
+	allowed = ChatCors.AllowedOrigin(req.Header(OriginKey), config.IsDebug)
+	uid = (fields(UserIdKey) to Text).Trim
+	meta = JsonWriter.Object.With(UserIdKey, uid).With(OriginKey, allowed).With(SessionMsKey, sessionMs)
+	body = SessionToken(config).LockedBody(sessionMs, setup)
+	pending = TokenPending(caller, Json(meta.With(PathKey, req.Path).text), nextStore, setup, body).StartFirst(config)
+	ChatOutcome(WithPending(pending, nextStore), HttpOk, "", false, allowed, pending)
+HandleHttp(raw Text) ChatOutcome slow
+	Initial("hi").HandleHttp("OPTIONS /api/luke-session HTTP/1.1\r\n\r\n").status is HttpNoContent
+	Initial("hi").HandleHttp("GET /api/catalog HTTP/1.1\r\n\r\n").status is HttpOk
+	req = ChatHttp.Parse(raw)
+	allowed = ChatCors.AllowedOrigin(req.Header(OriginKey), config.IsDebug)
+	if req.Header(OriginKey) is not "" and allowed is ""
+		return ChatOutcome(value, HttpForbidden, JsonWriter.Object.With(ErrorKey, DisallowedOriginMsg).text)
+	if req.Method is OptionsMethod
+		return ChatOutcome(value, HttpNoContent, "", false, allowed)
+	ChatHttp.IsCatalogApi(req.Path) then ServeCatalog(req, allowed) else HandleLukeRoute(Caller(0, 0), req, allowed)

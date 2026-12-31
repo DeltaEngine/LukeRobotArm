@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { resolve } from 'node:path';
+import { BSON } from 'mongodb';
 import { handleLukeRequest } from '../server/luke-chat.mjs';
 
 const PORT = 8788;
@@ -21,14 +22,19 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const plan = [];
 const asked = [];
 let tokens = 0;
+let tokenDelayMs = 0;
 const google = http.createServer((request, response) => {
   let body = '';
   request.on('data', (chunk) => { body += chunk; });
   request.on('end', () => {
     asked.push({ key: request.headers['x-goog-api-key'], type: request.headers['content-type'], body: JSON.parse(body) });
     const [status, text] = plan.shift() ?? [200, JSON.stringify({ name: `auth_tokens/token-${++tokens}`, more: 'ä"\\' })];
-    response.writeHead(status, { 'Content-Type': 'application/json' });
-    response.end(text);
+    const send = () => {
+      response.writeHead(status, { 'Content-Type': 'application/json' });
+      response.end(text);
+    };
+    if (tokenDelayMs > 0) setTimeout(send, tokenDelayMs);
+    else send();
   });
 });
 await new Promise((done) => google.listen(0, '127.0.0.1', done));
@@ -39,9 +45,10 @@ globalThis.fetch = (url, options) => realFetch(String(url).includes('/auth_token
 let log = '';
 let exitCode = null;
 // A quarter of a GB for the server and all it starts: Windows ends it at the limit, and then this check fails.
+// Leave LUKE_CHAT_PORT unset on purpose to verify the default port is 8788 (never 8787 while 8787 is live).
 const server = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
   cwd: resolve(import.meta.dirname, '../..'),
-  env: { ...process.env, LUKE_CHAT_PORT: String(PORT), LUKE_CHAT_TOKEN_URL: tokenUrl, GEMINI_API_KEY: KEY, GOOGLE_API_KEY: '', LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '' },
+  env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_CHAT_TOKEN_URL: tokenUrl, GEMINI_API_KEY: KEY, GOOGLE_API_KEY: '', LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 server.stdout.on('data', (chunk) => { log += chunk; });
@@ -95,7 +102,8 @@ const steps = [
   { name: 'third visitor of the address', request: ['POST', '/api/luke-chat', { userId: 'cleo-0003' }, from('203.0.113.1')] },
   { name: 'fourth visitor of the address', request: ['POST', '/api/luke-session', { userId: 'dora-0004' }, from('203.0.113.1')] },
   { name: 'the fourth from another address', request: ['POST', '/api/luke-session', { userId: 'dora-0004' }, from('203.0.113.2')] },
-  { name: 'the address in front counts', request: ['POST', '/api/luke-session', { userId: 'emil-0005' }, from('203.0.113.9, 203.0.113.1')] },
+  { name: 'the address in front is spoofed, IIS last counts', request: ['POST', '/api/luke-session', { userId: 'emil-0005' }, from('203.0.113.9, 203.0.113.1')] },
+  { name: 'third allowed? no, blocked because last entry is 203.0.113.1', request: ['POST', '/api/luke-session', { userId: 'evan-0005' }, from('203.0.113.9')] },
   { name: 'no visitor', request: ['POST', '/api/luke-session', {}, from('203.0.113.3')] },
   { name: 'a visitor of blanks', request: ['POST', '/api/luke-session', { userId: '   ' }, from('203.0.113.3')] },
   { name: 'a long visitor name', request: ['POST', '/api/luke-session', { userId: 'x'.repeat(80) }, from('203.0.113.4')] },
@@ -106,13 +114,15 @@ const steps = [
   { name: 'body broken, visitor in the header', request: ['POST', '/api/luke-session', '{bad json', { ...from('203.0.113.8'), 'X-Luke-User': 'ines-0009', 'X-Luke-Lang': 'es' }] },
   { name: 'health', request: ['GET', '/api/luke-session'] },
   { name: 'options', request: ['OPTIONS', '/api/luke-session'] },
+  { name: 'cors disallowed', request: ['OPTIONS', '/api/luke-session', undefined, { Origin: 'https://evil.example' }] },
+  { name: 'cors allowed', request: ['OPTIONS', '/api/luke-session', undefined, { Origin: 'https://lukerobotarm.com' }] },
   { name: 'unknown path', request: ['GET', '/api/other'] },
   { name: 'unknown method', request: ['DELETE', '/api/luke-session'] },
   { name: 'the token service fails, then works', plan: [server500], request: ['POST', '/api/luke-session', { userId: 'jana-0010' }, from('203.0.113.10')] },
-  { name: 'it refuses the locked token only', plan: [[400, '{"error":{"message":"bad setup"}}']], request: ['POST', '/api/luke-session', { userId: 'karl-0011' }, from('203.0.113.11')] },
-  { name: 'it fails every time', plan: [server500, server500, server500, server500], request: ['POST', '/api/luke-session', { userId: 'lena-0012' }, from('203.0.113.12')] },
+  { name: 'locked setup refused -> 502, never unlocked', plan: [[400, '{"error":{"message":"bad setup"}}']], request: ['POST', '/api/luke-session', { userId: 'karl-0011' }, from('203.0.113.11')] },
+  { name: 'it fails every time', plan: [server500, server500], request: ['POST', '/api/luke-session', { userId: 'lena-0012' }, from('203.0.113.12')] },
   { name: 'after the failure the visitor has used the day', request: ['POST', '/api/luke-session', { userId: 'lena-0012' }, from('203.0.113.12')] },
-  { name: 'it refuses the key', plan: [[403, '{"error":{"message":"API key not valid"}}'], [403, '{"error":{"message":"API key not valid"}}']], request: ['POST', '/api/luke-session', { userId: 'mona-0013' }, from('203.0.113.13')] },
+  { name: 'it refuses the key', plan: [[403, '{"error":{"message":"API key not valid"}}']], request: ['POST', '/api/luke-session', { userId: 'mona-0013' }, from('203.0.113.13')] },
   { name: 'an answer without a token', plan: [[200, '{}']], request: ['POST', '/api/luke-session', { userId: 'nico-0014' }, from('203.0.113.14')] },
   { name: 'an answer that is no JSON', plan: [[200, '<html>busy</html>']], request: ['POST', '/api/luke-session', { userId: 'olga-0015' }, from('203.0.113.15')] },
   { name: 'half an answer', plan: [[200, '{"name":']], request: ['POST', '/api/luke-session', { userId: 'paul-0016' }, from('203.0.113.16')] },
@@ -153,8 +163,8 @@ function same(actual, expected, name) {
 }
 for (const [index, answer] of strict.answers.entries()) same(answer, old.answers[index], answer.name);
 same(strict.asked, old.asked, 'what the token service was asked');
-assert.deepEqual(strict.answers.map(({ status }) => status), [200, 200, 204, 429, 200, 200, 429, 200, 200, 400, 400, 200, 200, 200, 200, 200, 200, 200, 204, 404, 404, 200, 200, 502, 429, 502, 502, 502, 502]);
-assert.ok(strict.asked.some(({ body }) => body.bidiGenerateContentSetup) && strict.asked.some(({ body }) => !body.bidiGenerateContentSetup));
+assert.deepEqual(strict.answers.map(({ status }) => status), [200, 200, 204, 429, 200, 200, 429, 200, 429, 200, 400, 400, 200, 200, 200, 200, 200, 200, 200, 204, 403, 204, 404, 404, 200, 502, 502, 429, 502, 502, 502, 502]);
+assert.ok(strict.asked.every(({ body }) => Boolean(body.bidiGenerateContentSetup)), 'never mint unlocked token');
 let comparisons = strict.answers.length + strict.asked.length;
 
 // 2. No request ends the server, none gets more than 64 KB into its memory, none makes the others wait.
@@ -192,26 +202,139 @@ const pieces = await raw(null, { pieces: ['GET /api/cat', 'alog HTTP/1.1\r\nHo',
 assert.equal(pieces.status, 200, 'a request in four pieces');
 comparisons += 4;
 
-// 3. A token service that is not there: an answer, no end of the server.
+// 2b. A slow token request holds up nobody else.
+tokenDelayMs = 1200;
+const slowTokenReq = call('POST', '/api/luke-session', { userId: 'slow-0018' }, from('203.0.113.18'));
+await wait(60);
+const concurrentCatalog = await call('GET', '/api/catalog');
+const concurrentHealth = await call('GET', '/api/luke-session');
+assert.equal(concurrentCatalog.status, 200);
+assert.equal(concurrentHealth.status, 200);
+assert.ok(concurrentCatalog.ms < 350, `catalog waited ${concurrentCatalog.ms.toFixed(0)} ms behind slow token request`);
+assert.ok(concurrentHealth.ms < 350, `health waited ${concurrentHealth.ms.toFixed(0)} ms behind slow token request`);
+const slowTokenRes = await slowTokenReq;
+assert.equal(slowTokenRes.status, 200);
+tokenDelayMs = 0;
+
+// 3. A token service that is not there: an answer, no end of the server, catalog still fast.
 plan.length = 0;
 await new Promise((done) => google.close(done));
-// Known limit: one token request at a time, so everybody else waits for it. Here four tries at a closed port.
 const waiting = wait(100).then(() => call('GET', '/api/catalog', undefined, {}, 60_000));
 const refused = await call('POST', '/api/luke-session', { userId: 'quin-0017' }, from('203.0.113.17'), 60_000);
 assert.deepEqual([refused.status, refused.json], [502, { error: 'Luke could not start (no response from Gemini)' }]);
 const behind = await waiting;
 assert.equal(behind.status, 200);
-console.log(`token service gone: answer after ${(refused.ms / 1000).toFixed(1)} s, a price request beside it waited ${(behind.ms / 1000).toFixed(1)} s`);
+assert.ok(behind.ms < 400, `catalog waited ${behind.ms.toFixed(0)} ms when token service was down`);
+console.log(`token service gone: answer after ${(refused.ms / 1000).toFixed(1)} s, a price request beside it waited ${behind.ms.toFixed(0)} ms`);
 assert.ok(await alive(), `a token service that is gone ended the server: ${log.slice(-600)}`);
 comparisons++;
 
-// 4. The key is in no answer and in no line of the log, and the server is still there within its memory limit.
+// 4. One log line per request, key and visitor address in no answer and no line of the log, and within memory limit.
 const everything = JSON.stringify([strict.answers, refused.json]);
 assert.ok(!everything.includes(KEY), 'the key is in an answer');
 assert.ok(await alive(), `the server is gone at the end: ${log.slice(-600)}`);
 server.kill();
+const logLines = log.trim().split('\n');
+assert.ok(logLines.length >= strict.answers.length + 50, `expected >= 1 log line per request, got ${logLines.length}`);
 assert.ok(!log.includes(KEY) && !log.includes(KEY.slice(0, 12)), `the key is in the log: ${log.replaceAll(KEY, '<key>').slice(0, 800)}`);
+assert.ok(!log.includes('203.0.113.'), 'visitor IP address leaked into log');
 assert.ok(!/ENDED AT THE LIMIT/.test(log), log.slice(-300));
 comparisons += 3;
-console.log(`chat server check ok (${comparisons} comparisons, ${log.trim().split('\n').length} lines in the log)`);
+
+// 5. Prices from MongoDB (via mock OP_MSG server and LUKE_MONGO_URL) on port 8788 under 256 MB.
+await new Promise((done) => server.on('exit', done));
+function opMsgReply(requestId, responseTo, doc) {
+  const payload = BSON.serialize(doc);
+  const msg = Buffer.alloc(16 + 4 + 1 + payload.length);
+  msg.writeInt32LE(msg.length, 0);
+  msg.writeInt32LE(requestId, 4);
+  msg.writeInt32LE(responseTo, 8);
+  msg.writeInt32LE(2013, 12);
+  msg.writeUInt32LE(0, 16);
+  msg.writeUInt8(0, 20);
+  payload.copy(msg, 21);
+  return msg;
+}
+function opQueryReply(requestId, responseTo, doc) {
+  const payload = BSON.serialize(doc);
+  const msg = Buffer.alloc(16 + 20 + payload.length);
+  msg.writeInt32LE(msg.length, 0);
+  msg.writeInt32LE(requestId, 4);
+  msg.writeInt32LE(responseTo, 8);
+  msg.writeInt32LE(1, 12); // OP_REPLY
+  msg.writeInt32LE(8, 16); // AwaitCapable
+  msg.writeBigInt64LE(0n, 20);
+  msg.writeInt32LE(0, 28);
+  msg.writeInt32LE(1, 32);
+  payload.copy(msg, 36);
+  return msg;
+}
+let mongoReqId = 10;
+const mongoServer = net.createServer((sock) => {
+  sock.on('error', () => {});
+  let buf = Buffer.alloc(0);
+  sock.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 16) {
+      const len = buf.readInt32LE(0);
+      if (buf.length < len) break;
+      const packet = buf.subarray(0, len);
+      buf = buf.subarray(len);
+      const reqId = packet.readInt32LE(4);
+      const opCode = packet.readInt32LE(12);
+      const docOffset = opCode === 2013 ? 21 : packet.indexOf(0, 20) + 9;
+      const docLen = packet.readInt32LE(docOffset);
+      const cmd = BSON.deserialize(packet.subarray(docOffset, docOffset + docLen));
+      let reply = { ok: 1 };
+      if (cmd.hello || cmd.isMaster || cmd.ismaster) {
+        reply = { isWritablePrimary: true, maxBsonObjectSize: 16777216, maxMessageSizeBytes: 48000000, maxWriteBatchSize: 100000, minWireVersion: 0, maxWireVersion: 21, ok: 1 };
+      } else if (cmd.find === 'prices') {
+        reply = {
+          cursor: {
+            id: 0n,
+            ns: 'Luke.prices',
+            firstBatch: [{ _id: 'shop', models: { mini: 299, standard: 599, pro: 899 }, addons: { customColor: 60, camera: 40, gamepad: 25, secondGripper: 50, rotate: 90, dof4: 180, kit: 30, reach: 45, column700: 25, column1000: 55, conveyor: 160 } }],
+          },
+          ok: 1,
+        };
+      } else if (cmd.find === 'control') {
+        reply = {
+          cursor: {
+            id: 0n,
+            ns: 'Luke.control',
+            firstBatch: [{ _id: 'joints', joints: [{ id: 'j1', label: 'Base', min: -90, max: 90, value: 0 }] }],
+          },
+          ok: 1,
+        };
+      }
+      sock.write(opCode === 2013 ? opMsgReply(++mongoReqId, reqId, reply) : opQueryReply(++mongoReqId, reqId, reply));
+    }
+  });
+});
+await new Promise((done) => mongoServer.listen(0, '127.0.0.1', done));
+const mongoUrl = `mongodb://127.0.0.1:${mongoServer.address().port}/Luke`;
+const mongoServerProc = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
+  cwd: resolve(import.meta.dirname, '../..'),
+  env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_MONGO_URL: mongoUrl, LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '', GEMINI_API_KEY: KEY },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let mongoLog = '';
+mongoServerProc.stdout.on('data', (d) => { mongoLog += d; });
+mongoServerProc.stderr.on('data', (d) => { mongoLog += d; });
+try {
+  for (let tries = 0; tries < 50 && !mongoLog.includes(`127.0.0.1:${PORT}`); tries++) await wait(100);
+  assert.ok(mongoLog.includes(`127.0.0.1:${PORT}`), `mongo server did not start: ${mongoLog}`);
+  const mongoRes = await fetch(`http://127.0.0.1:${PORT}/api/catalog`);
+  assert.equal(mongoRes.status, 200);
+  const mongoBody = await mongoRes.json();
+  assert.equal(mongoBody.source, 'mongo', `expected mongo source, got ${JSON.stringify(mongoBody)}`);
+  assert.equal(mongoBody.catalog.prices.models.mini, 299);
+  assert.equal(mongoBody.catalog.control.joints[0].max, 90);
+  comparisons++;
+} finally {
+  mongoServerProc.kill();
+  mongoServer.close();
+}
+
+console.log(`chat server check ok (${comparisons} comparisons, ${logLines.length} lines in the log)`);
 process.exit(0);

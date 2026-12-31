@@ -166,10 +166,11 @@ try {
   for (const hc of httpChecks) {
     const res = await fetch(`${base}${hc.path}`, {
       method: hc.method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Origin: 'https://lukerobotarm.com' },
       ...(hc.body ? { body: hc.body } : {}),
     });
-    assert.equal(res.headers.get('access-control-allow-origin'), '*', `CORS origin ${hc.method} ${hc.path}`);
+    assert.equal(res.headers.get('access-control-allow-origin'), 'https://lukerobotarm.com', `CORS origin ${hc.method} ${hc.path}`);
+    assert.equal(res.headers.get('vary'), 'Origin', `Vary ${hc.method} ${hc.path}`);
     assert.equal(res.headers.get('x-luke'), 'chat', `X-Luke header ${hc.method} ${hc.path}`);
     const bodyText = await res.text();
     const gotJson = bodyText ? JSON.parse(bodyText) : null;

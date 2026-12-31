@@ -1,0 +1,43 @@
+has caller Caller
+has meta Json
+has nextStore SessionLimits
+has setup JsonWriter
+has requestBody Text
+has handle = 0
+has attempt = 1
+has Done = false
+has Response = EmptyResponse
+constant EmptyResponse = HttpResponse(0, "", "")
+constant EmptyMeta = Json("{\"userId\":\"\",\"origin\":\"\",\"sessionMs\":0,\"path\":\"/api/luke-session\"}")
+constant None = TokenPending(Caller(0, 0), EmptyMeta, SessionLimits.Empty, JsonWriter.Object, "", 0)
+IsActive Boolean
+	None.IsActive is false
+	TokenPending(Caller(0, 0), EmptyMeta, SessionLimits.Empty, JsonWriter.Object, "", 1).IsActive
+	Done is false and handle > 0
+StartFirst(config EnvConfig) TokenPending slow
+	hdrs = SessionToken(config).Headers
+	started = Http.Start(SessionToken.PostMethod, config.TokenUrl, requestBody, hdrs, SessionToken.TimeoutSeconds)
+	if started is Error
+		return TokenPending(caller, meta, nextStore, setup, requestBody, -1, 1, true, FailedResponse)
+	TokenPending(caller, meta, nextStore, setup, requestBody, started, 1)
+FailedResponse HttpResponse
+	None.FailedResponse.body is SessionToken.FailedText
+	HttpResponse(0, "", SessionToken.FailedText)
+LaunchNext(config EnvConfig) TokenPending slow
+	hdrs = SessionToken(config).Headers
+	started = Http.Start(SessionToken.PostMethod, config.TokenUrl, requestBody, hdrs, SessionToken.TimeoutSeconds)
+	if started is Error
+		return TokenPending(caller, meta, nextStore, setup, requestBody, -1, attempt + 1, true, FailedResponse)
+	TokenPending(caller, meta, nextStore, setup, requestBody, started, attempt + 1)
+Step(config EnvConfig) TokenPending slow
+	if Done or handle < 0
+		return Done then value else Finish(FailedResponse)
+	res = Http.Receive(handle)
+	if res is Error
+		return attempt < 2 then LaunchNext(config) else Finish(FailedResponse)
+	if res.status is 0
+		return value
+	res.status >= SessionToken.ServerFault and attempt < 2 then LaunchNext(config) else Finish(res)
+Finish(answer HttpResponse) TokenPending
+	None.Finish(HttpResponse(200, "", "{}")).Done
+	TokenPending(caller, meta, nextStore, setup, requestBody, handle, attempt, true, answer)

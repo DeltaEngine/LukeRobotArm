@@ -1,5 +1,5 @@
 has envValues Dictionary(Text, Text)
-constant DefaultPort = 8787
+constant DefaultPort = 8788
 constant MaxPort = 65535
 constant BomCode = 65279
 constant GeminiKeyEnv = "GEMINI_API_KEY"
@@ -8,12 +8,15 @@ constant PortEnv = "LUKE_CHAT_PORT"
 constant DebugEnv = "LUKE_DEBUG"
 constant ReleaseEnv = "LUKE_RELEASE"
 constant NodeEnv = "NODE_ENV"
+constant MongoEnv = "LUKE_MONGO_URL"
 constant PromptFileEnv = "LUKE_CHAT_PROMPT_FILE"
 constant TokenUrlEnv = "LUKE_CHAT_TOKEN_URL"
 constant GoogleTokenUrl = "https://generativelanguage.googleapis.com/v1beta/auth_tokens"
 constant OwnComputer = "http://127.0.0.1:"
 constant PromptPathLocal = "lukerobotarm.com/src/assembly/luke-assembly-prompt.ts"
 constant PromptPathParent = "../lukerobotarm.com/src/assembly/luke-assembly-prompt.ts"
+constant PricesScriptLocal = "lukerobotarm.com/server/prices.mjs"
+constant PricesScriptParent = "../lukerobotarm.com/server/prices.mjs"
 constant Empty = EnvConfig(Dictionary(Text, Text))
 Load EnvConfig slow
 	EnvConfig.Load.Port >= 0
@@ -62,8 +65,14 @@ ApiKey Text
 	EnvConfig.Empty.ApiKey.Length >= 0
 	key = Get(GeminiKeyEnv)
 	key is not "" then key else Get(GoogleKeyEnv)
+MongoUrl Text
+	EnvConfig(Dictionary(Text, Text)).MongoUrl is ""
+	Get(MongoEnv)
+PricesScript Text slow
+	EnvConfig.Empty.PricesScript.EndsWith("prices.mjs")
+	File(PricesScriptLocal).Exists then PricesScriptLocal else PricesScriptParent
 Port Number
-	EnvConfig.Empty.Port > 0
+	EnvConfig.Empty.Port is DefaultPort
 	portText = Get(PortEnv)
 	if portText is ""
 		return DefaultPort

@@ -2,3 +2,6 @@ has nextState LukeChat
 has status Number
 has body Text
 has noStore = false
+has origin = ""
+has pending TokenPending = TokenPending.None
+constant EmptyPending = TokenPending.None

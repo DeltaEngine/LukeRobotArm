@@ -106,6 +106,14 @@ if (direct && process.argv.includes('--self-check')) {
   process.exit(0);
 }
 
+if (direct && process.argv.includes('--catalog-json')) {
+  loadDotEnv();
+  const out = await readCatalog();
+  process.stdout.write(`${JSON.stringify(out)}\n`);
+  if (client) await client.close();
+  process.exit(0);
+}
+
 if (direct && process.argv.includes('--seed')) {
   loadDotEnv();
   const { catalog, source } = await readCatalog();

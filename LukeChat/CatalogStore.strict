@@ -1,0 +1,32 @@
+has cachedJson = ""
+has cachedAt = 0
+constant CacheTtlSeconds = 30
+constant ToolTimeoutSeconds = 5
+constant SourceKey = "source"
+constant CatalogKey = "catalog"
+constant SeedText = "seed"
+constant Empty = CatalogStore("", 0)
+SeedBody Text
+	Json(CatalogStore.SeedBody)(SourceKey) to Text is SeedText
+	JsonWriter.Object.With(CatalogKey, Catalog.SeedCatalog).With(SourceKey, SeedText).text
+Refresh(config EnvConfig) CatalogStore slow
+	Empty.Refresh(EnvConfig.Empty).Body.IndexOf(SeedText) > 0
+	if config.MongoUrl is ""
+		return CatalogStore(SeedBody, Time.Now)
+	if cachedJson is not "" and Time.Now - cachedAt < CacheTtlSeconds
+		return value
+	result = Process.RunTool("node", "\"" + config.PricesScript + "\" --catalog-json", ToolTimeoutSeconds)
+	parsed = result.exitCode is 0 then ExtractValid(result.Output.Trim) else ""
+	if parsed is not ""
+		return CatalogStore(parsed, Time.Now)
+	cachedJson is not "" then value else CatalogStore(SeedBody, 0)
+ExtractValid(raw Text) Text
+	Empty.ExtractValid("{\"catalog\":{\"prices\":{}},\"source\":\"mongo\"}").IndexOf("mongo") > 0
+	Empty.ExtractValid("not json") is ""
+	if raw is ""
+		return ""
+	doc = Json(raw)
+	doc.IsWhole and doc(CatalogKey)("prices").text is not "" then raw else ""
+Body Text
+	Empty.Body.IndexOf(SeedText) > 0
+	cachedJson is "" then SeedBody else cachedJson

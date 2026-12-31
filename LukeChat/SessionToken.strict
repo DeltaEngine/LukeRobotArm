@@ -1,4 +1,5 @@
 has config EnvConfig
+constant PostMethod = "POST"
 constant KeyHeader = "Content-Type: application/json\nx-goog-api-key: "
 constant TimeoutSeconds = 12
 constant Ok = 200
@@ -8,20 +9,26 @@ constant ServerFault = 500
 constant BadGateway = 502
 constant NewSessionSeconds = 60
 constant Deep = 5000
+constant FailedText = "token request failed"
 constant Named = "{\"name\":\"auth_tokens/t1\"}"
 constant Test = SessionToken(EnvConfig.Empty)
-Mint(sessionMs Number, setup JsonWriter) HttpResponse slow
+Headers Text
+	Test.Headers.StartsWith(KeyHeader)
+	KeyHeader + config.ApiKey
+LockedBody(sessionMs Number, setup JsonWriter) Text
+	Test.LockedBody(1000, JsonWriter.Object).IndexOf("bidiGenerateContentSetup") > 0
 	expire = Time(Time.Now + sessionMs / 1000).Iso8601
 	newSession = Time(Time.Now + NewSessionSeconds).Iso8601
 	base = JsonWriter.Object.With("uses", 1).With("expireTime", expire).With("newSessionExpireTime", newSession)
-	locked = Answer(base.With("bidiGenerateContentSetup", setup).text)
-	IsFine(locked.status) then locked else Answer(base.text)
+	base.With("bidiGenerateContentSetup", setup).text
+Mint(sessionMs Number, setup JsonWriter) HttpResponse slow
+	Answer(LockedBody(sessionMs, setup))
 Answer(request Text) HttpResponse slow
 	first = Try(request)
 	IsFine(first.status) or first.status >= ClientFault and first.status < ServerFault then first else Try(request)
 Try(request Text) HttpResponse slow
-	answer = Http.Fetch("POST", config.TokenUrl, request, KeyHeader + config.ApiKey, TimeoutSeconds)
-	answer is Error then HttpResponse(0, "", "token request failed") else answer
+	answer = Http.Fetch(PostMethod, config.TokenUrl, request, Headers, TimeoutSeconds)
+	answer is Error then HttpResponse(0, "", FailedText) else answer
 IsFine(status Number) Boolean
 	Test.IsFine(Ok) and Test.IsFine(Redirect - 1)
 	Test.IsFine(Ok - 1) is false and Test.IsFine(Redirect) is false and Test.IsFine(0) is false
