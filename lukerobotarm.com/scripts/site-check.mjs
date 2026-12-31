@@ -3,8 +3,10 @@
 // nothing sticks out sideways, no error in the console, the camera and voice pages cope without a device, and a
 // LukeWeb.wasm or LukeWeb.js that does not load gives a message with a button, never an empty page.
 // Wherever a robot can be connected there is a Stop that reaches it, also while the WASM is still on its way.
+// A voice service that closes every session at once is asked once and the visitor is told, not asked for ever.
 // SHOTS=<folder> keeps a picture of every page.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -26,15 +28,28 @@ const TYPES = {
 
 // A slow line: so many ms the WASM takes.
 let wasmWaits = 0;
+// Sessions asked for once the voice service of this check is on: it gives a session and closes its socket at once.
+let sessionsAsked = -1;
 // The site as IIS serves it, without the chat: the catalog is the seed, a session is refused.
 const site = http.createServer((request, response) => {
   const path = decodeURIComponent(new URL(request.url, 'http://site').pathname);
   const send = (status, type, body) => { response.writeHead(status, { 'Content-Type': type }); response.end(body); };
   if (path === '/api/catalog') return send(200, 'application/json', JSON.stringify({ catalog: SEED, source: 'seed' }));
+  if (path === '/api/luke-session' && request.method === 'POST' && sessionsAsked >= 0) {
+    sessionsAsked++;
+    return send(200, 'application/json', JSON.stringify({ token: 'none', wsUrl: `ws://127.0.0.1:${site.address().port}/voice`, sessionMs: 60_000, setup: {} }));
+  }
   if (path.startsWith('/api/')) return send(500, 'application/json', JSON.stringify({ error: 'No chat in this check' }));
   const file = join(dist, path === '/' ? 'index.html' : path);
   if (!file.startsWith(dist) || !existsSync(file) || !statSync(file).isFile()) return send(404, 'text/plain', 'Not found');
   setTimeout(() => send(200, TYPES[extname(file)] ?? 'application/octet-stream', readFileSync(file)), path.endsWith('/LukeWeb.wasm') ? wasmWaits : 0);
+});
+// As the voice service does without credit: it takes the connection and closes it with 1011 and its reason.
+site.on('upgrade', (request, socket) => {
+  const accept = createHash('sha1').update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  const reason = Buffer.from('Your credits are depleted');
+  socket.end(Buffer.concat([Buffer.from([0x88, 2 + reason.length, 1011 >> 8, 1011 & 255]), reason]));
 });
 await new Promise((done) => site.listen(0, '127.0.0.1', done));
 const origin = `http://127.0.0.1:${site.address().port}`;
@@ -149,6 +164,17 @@ try {
 
   if (hasStrict) {
     const before = failures.length;
+    // The Assembly page starts Luke by itself: one session, and no other one until the visitor asks.
+    sessionsAsked = 0;
+    await visit('assembly', screens.phone);
+    await wait(3000);
+    const told = await page(`document.querySelector('#askLukeError')?.innerText ?? ''`);
+    if (sessionsAsked !== 1 || !/not available/.test(told)) failures.push(`a voice service that closes every session: ${sessionsAsked} sessions asked for, the page says "${told.slice(0, 120)}"`);
+    await page(`(() => { document.querySelector('#askLukeInput').value = 'Hello'; document.querySelector('#askLukeSend').click(); })()`);
+    await wait(2000);
+    if (sessionsAsked !== 2) failures.push(`a question after the refusal asked for ${sessionsAsked - 1} sessions, not one`);
+    await keepPicture('voice-service-refuses');
+    sessionsAsked = -1;
     // A robot that takes every connection and keeps what it is sent: the Stop of the failure message has to reach it.
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.sentToRobot = [];
       window.WebSocket = class {

@@ -132,6 +132,8 @@ type LiveUi = {
 
 // Long enough for a slow step (builders work silently for minutes); audio input is cheap.
 const MIC_IDLE_MS = 10 * 60 * 1000;
+const REFUSED_MS = 5000;
+const UNAVAILABLE = 'Luke is not available right now. Please try again later.';
 
 /** Single-step viewer: Assembly.ts listens for luke-show-step and swaps the visible card. */
 export function showLukeSection(raw: string) {
@@ -282,6 +284,7 @@ export class LukeLive {
   private openSocket(wsUrl: string, setup: Record<string, unknown>) {
     return new Promise<void>((resolve, reject) => {
       let opened = false;
+      let openedAt = 0;
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
       const t = window.setTimeout(() => {
@@ -295,6 +298,7 @@ export class LukeLive {
       }, 15_000);
       ws.addEventListener('open', () => {
         opened = true;
+        openedAt = Date.now();
         window.clearTimeout(t);
         console.info('[luke] websocket open');
         ws.send(JSON.stringify({ setup }));
@@ -314,6 +318,12 @@ export class LukeLive {
         if (this.ws !== ws || this.closed) return; // replaced by a reconnect, or stopped on purpose
         if (ev.code === 1008) {
           this.stop(why, { endSlot: false }); // rejected: retrying would fail the same way
+          return;
+        }
+        // Closed within seconds of opening: the service takes no session now (no credit, quota). Asking again
+        // would repeat that every two seconds for as long as the page is open, and the visitor would see nothing.
+        if (Date.now() - openedAt < REFUSED_MS) {
+          this.stop(UNAVAILABLE, { endSlot: false });
           return;
         }
         void this.reconnect(why);
