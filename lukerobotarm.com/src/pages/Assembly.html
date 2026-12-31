@@ -1,10 +1,14 @@
 <div class="assembly-wizard">
-  <!-- Top: Expanded, scrollable chat -->
+  <!-- Top: Expanded, scrollable chat. Written for the voice being off: Assembly.ts turns it on when the chat server says so. -->
   <aside class="ask-luke" id="askLuke">
     <ol class="ask-luke-log" id="askLukeLog">
-      <li class="luke">Hi, I am Luke, I can guide you through the assembly of the robot arm. Enable your microphone and say start to begin.</li>
+      <li class="luke">Hi, I am Luke. The videos and the written steps here guide you through the assembly of the robot arm: go on with the buttons below.</li>
     </ol>
-    <form class="ask-luke-row" id="askLukeForm">
+    <p class="ask-luke-off" id="askLukeOff">
+      Luke's voice is not available at the moment. To move the arm use the sliders in <a href="#connect">Control</a>,
+      the speech of your browser in <a href="#voice">Voice</a> or recorded moves in <a href="#modules">Modules</a>.
+    </p>
+    <form class="ask-luke-row" id="askLukeForm" hidden>
       <button type="button" id="askLukeMic" class="btn-secondary" aria-pressed="false">Enable mic</button>
       <input id="askLukeInput" type="text" placeholder="Type or talk to Luke…" autocomplete="off" />
       <button type="submit" id="askLukeSend" class="btn-primary">Ask</button>

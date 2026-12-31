@@ -3,7 +3,9 @@
 // nothing sticks out sideways, no error in the console, the camera and voice pages cope without a device, and a
 // LukeWeb.wasm or LukeWeb.js that does not load gives a message with a button, never an empty page.
 // Wherever a robot can be connected there is a Stop that reaches it, also while the WASM is still on its way.
-// A voice service that closes every session at once is asked once and the visitor is told, not asked for ever.
+// While the chat server says the voice is off, Ask Luke says so from the start and asks for no session; its switch turns
+// it on. A voice service that closes every session at once is asked once and the visitor is told, not asked for ever.
+// The voice page says from the start when the browser has no speech recognition or the device no microphone.
 // SHOTS=<folder> keeps a picture of every page.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -28,16 +30,18 @@ const TYPES = {
 
 // A slow line: so many ms the WASM takes.
 let wasmWaits = 0;
-// Sessions asked for once the voice service of this check is on: it gives a session and closes its socket at once.
-let sessionsAsked = -1;
-// The site as IIS serves it, without the chat: the catalog is the seed, a session is refused.
+// The switch of the chat server, as its health answer says it. On, it gives a session and closes its socket at once.
+let voice = false;
+let sessionsAsked = 0;
+// The site as IIS serves it with a chat server that has the voice off: the catalog is the seed, a session is refused.
 const site = http.createServer((request, response) => {
   const path = decodeURIComponent(new URL(request.url, 'http://site').pathname);
   const send = (status, type, body) => { response.writeHead(status, { 'Content-Type': type }); response.end(body); };
   if (path === '/api/catalog') return send(200, 'application/json', JSON.stringify({ catalog: SEED, source: 'seed' }));
-  if (path === '/api/luke-session' && request.method === 'POST' && sessionsAsked >= 0) {
+  if (path === '/api/luke-session' && request.method === 'GET') return send(200, 'application/json', JSON.stringify({ ok: true, voice }));
+  if (path === '/api/luke-session' && request.method === 'POST') {
     sessionsAsked++;
-    return send(200, 'application/json', JSON.stringify({ token: 'none', wsUrl: `ws://127.0.0.1:${site.address().port}/voice`, sessionMs: 60_000, setup: {} }));
+    if (voice) return send(200, 'application/json', JSON.stringify({ token: 'none', wsUrl: `ws://127.0.0.1:${site.address().port}/voice`, sessionMs: 60_000, setup: {} }));
   }
   if (path.startsWith('/api/')) return send(500, 'application/json', JSON.stringify({ error: 'No chat in this check' }));
   const file = join(dist, path === '/' ? 'index.html' : path);
@@ -111,6 +115,11 @@ try {
     if (shots) writeFileSync(join(shots, `${name}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   }
 
+  /** What Ask Luke shows: the note that the voice is off with its links, and whether there is a row to ask in. */
+  const askLuke = () => page(`(() => {
+    const [note, row] = [document.querySelector('#askLukeOff'), document.querySelector('#askLukeForm')];
+    return { note: !note || note.hidden ? '' : note.innerText, links: [...(note?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href')).join(' '), row: getComputedStyle(row).display };
+  })()`);
   const screens = { desktop: { width: 1280, height: 800, isPhone: false }, phone: { width: 390, height: 844, isPhone: true } };
   const rows = [];
   for (const [screen, size] of Object.entries(screens)) {
@@ -122,6 +131,12 @@ try {
         await wait(1500);
         device = await page(`document.querySelector('#tagStatus')?.innerText ?? ''`);
         if (!device || /Starting camera/.test(device)) failures.push(`${screen} #camera: without a camera it still says "${device}"`);
+      }
+      if (hash === 'assembly') {
+        const luke = await askLuke();
+        if (!/not available at the moment/.test(luke.note) || !luke.links.includes('#connect') || luke.row !== 'none' || sessionsAsked) {
+          failures.push(`${screen} #assembly with the voice off: note "${luke.note.slice(0, 80)}", links ${luke.links}, the row to ask is ${luke.row}, ${sessionsAsked} sessions asked for`);
+        }
       }
       if (hash === 'voice') {
         await page(`document.querySelector('#startVoiceBtn')?.click()`);
@@ -164,17 +179,34 @@ try {
 
   if (hasStrict) {
     const before = failures.length;
-    // The Assembly page starts Luke by itself: one session, and no other one until the visitor asks.
-    sessionsAsked = 0;
+    // The switch on: the Assembly page starts Luke by itself. One session, and no other one until the visitor asks.
+    voice = true;
     await visit('assembly', screens.phone);
     await wait(3000);
     const told = await page(`document.querySelector('#askLukeError')?.innerText ?? ''`);
     if (sessionsAsked !== 1 || !/not available/.test(told)) failures.push(`a voice service that closes every session: ${sessionsAsked} sessions asked for, the page says "${told.slice(0, 120)}"`);
+    const luke = await askLuke();
+    if (luke.note || luke.row === 'none') failures.push(`with the voice on Ask Luke shows the note "${luke.note.slice(0, 60)}" and its row to ask is ${luke.row}`);
     await page(`(() => { document.querySelector('#askLukeInput').value = 'Hello'; document.querySelector('#askLukeSend').click(); })()`);
     await wait(2000);
     if (sessionsAsked !== 2) failures.push(`a question after the refusal asked for ${sessionsAsked - 1} sessions, not one`);
     await keepPicture('voice-service-refuses');
-    sessionsAsked = -1;
+    voice = false;
+    // The voice page: a browser without speech recognition and a device without a microphone say so before any press.
+    const voiceWith = async (standIn) => {
+      const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: standIn });
+      await visit('voice', screens.phone);
+      await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+      return page(`({ status: document.querySelector('#voiceStatus').innerText, ways: document.querySelector('#voiceOff:not([hidden])')?.innerText ?? '',
+        start: !document.querySelector('#startVoiceBtn').disabled })`);
+    };
+    const microphones = (list) => `navigator.mediaDevices.enumerateDevices = async () => ${JSON.stringify(list)};`;
+    const deaf = await voiceWith(`for (const name of ['webkitSpeechRecognition', 'SpeechRecognition']) Object.defineProperty(window, name, { value: undefined });`);
+    if (!/not available at the moment/.test(deaf.status) || !/Control/.test(deaf.ways) || deaf.start) failures.push(`#voice without speech recognition: ${JSON.stringify(deaf)}`);
+    const mute = await voiceWith(microphones([{ kind: 'videoinput' }]));
+    if (!/not available at the moment.*microphone/.test(mute.status) || !/Control/.test(mute.ways)) failures.push(`#voice without a microphone: ${JSON.stringify(mute)}`);
+    const fine = await voiceWith(microphones([{ kind: 'audioinput' }]));
+    if (fine.status !== 'Idle' || fine.ways || !fine.start) failures.push(`#voice with a microphone: ${JSON.stringify(fine)}`);
     // A robot that takes every connection and keeps what it is sent: the Stop of the failure message has to reach it.
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.sentToRobot = [];
       window.WebSocket = class {

@@ -11,8 +11,8 @@ function maskKey(key: string) {
   return `${key.slice(0, 4)}…${key.slice(-4)}`;
 }
 
-function lukeChatPlugin(apiKey: string, debug: boolean, mongoUrl: string) {
-  const env = { apiKey, debug };
+function lukeChatPlugin(apiKey: string, debug: boolean, mongoUrl: string, voice: boolean) {
+  const env = { apiKey, debug, voice };
 
   function attach(server: {
     middlewares: { use: (fn: (req: unknown, res: unknown, next: () => void) => void) => void };
@@ -72,7 +72,7 @@ function lukeChatPlugin(apiKey: string, debug: boolean, mongoUrl: string) {
   return {
     name: 'luke-chat',
     configureServer(server: { middlewares: { use: (fn: (req: unknown, res: unknown, next: () => void) => void) => void } }) {
-      console.log(`[luke-session] plugin loaded, debug=${debug}, key=${maskKey(apiKey)}`);
+      console.log(`[luke-session] plugin loaded, debug=${debug}, key=${maskKey(apiKey)}, voice=${voice} (LUKE_VOICE=1 turns it on)`);
       attach(server);
     },
     configurePreviewServer(server: { middlewares: { use: (fn: (req: unknown, res: unknown, next: () => void) => void) => void } }) {
@@ -163,12 +163,13 @@ export default defineConfig(({ mode }) => {
   const apiKey = env.GEMINI_API_KEY || env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
   const mongoUrl = env.LUKE_MONGO_URL || process.env.LUKE_MONGO_URL || '';
   const debug = mode !== 'production';
+  const voice = (env.LUKE_VOICE || process.env.LUKE_VOICE) === '1';
   return {
     // `--mode fake`: the pages talk to ../FakeRobot on this computer, never to a real robot.
     server: mode === 'fake'
       ? { proxy: { '/robot': { target: 'http://127.0.0.1:8147', rewrite: (path) => path.replace(/^\/robot/, '') } } }
       : undefined,
-    plugins: [lukeChatPlugin(apiKey, debug, mongoUrl), simulatorPlugin, strictWebPlugin, VitePWA({
+    plugins: [lukeChatPlugin(apiKey, debug, mongoUrl, voice), simulatorPlugin, strictWebPlugin, VitePWA({
       // Activate updates after existing windows close; never reload during robot control.
       registerType: 'prompt',
       includeAssets: ['favicon.ico', 'app-icon-180.png'],

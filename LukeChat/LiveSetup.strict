@@ -29,6 +29,9 @@ constant HealthMethod = "POST /api/luke-session  with JSON { userId, lang }"
 constant KeyHint = "Open the Assembly page, or POST JSON. A GET in the browser is only this health check."
 constant MissingHintA = "GEMINI_API_KEY is empty. Set it on the Node process or in .env next to package.json, "
 constant MissingHint = MissingHintA + "then restart node --listen."
+constant VoiceOffHintA = "The voice is off. Set LUKE_VOICE=1 on the Node process or in .env next to package.json, "
+constant VoiceOffHint = VoiceOffHintA + "then restart node --listen."
+constant VoiceOffError = "Luke's voice is not available at the moment."
 constant KeyMissingMsgA = "Ask Luke is not configured " + Character(8212)
 constant KeyMissingMsgB = " set GEMINI_API_KEY on the Node process (Windows env for that account, "
 constant KeyMissingError = KeyMissingMsgA + KeyMissingMsgB + "or .env next to package.json) and restart node --listen"
@@ -109,11 +112,17 @@ ToolsWriter JsonWriter
 	schema = JsonWriter.Object.With(TypeKey, "OBJECT").With("properties", props).With("required", req)
 	decl = JsonWriter.Object.With("name", ToolName).With(DescKey, ToolDescription).With("parameters", schema)
 	JsonWriter.Array.With(JsonWriter.Object.With("functionDeclarations", JsonWriter.Array.With(decl)))
-HealthWriter(hasKey Boolean, debug Boolean) JsonWriter
-	Json(LiveSetup("").HealthWriter(true, false).text)("hasKey").IsTrue
-	hint = hasKey then KeyHint else MissingHint
+HealthWriter(hasKey Boolean, debug Boolean, voice Boolean) JsonWriter
+	LiveSetup("").HealthWriter(true, true, true).text.StartsWith("{\"ok\":true,\"hasKey\":true,\"debug\":true,")
+	LiveSetup("").HealthWriter(true, false, true).text.IndexOf("\"debug\":false,\"voice\":true,\"method\":\"POST /api") > 0
+	Json(LiveSetup("").HealthWriter(false, false, true).text)("voice").IsTrue is false
+	Json(LiveSetup("").HealthWriter(true, false, false).text)("voice").IsTrue is false
+	Json(LiveSetup("").HealthWriter(true, false, false).text)("hint") to Text is VoiceOffHint
+	Json(LiveSetup("").HealthWriter(false, false, false).text)("hint") to Text is MissingHint
+	Json(LiveSetup("").HealthWriter(true, false, true).text)("hint") to Text is KeyHint
+	hint = hasKey then (voice then KeyHint else VoiceOffHint) else MissingHint
 	base = JsonWriter.Object.With(SessionLimits.OkKey, true).With("hasKey", hasKey).With("debug", debug)
-	base.With("method", HealthMethod).With("hint", hint)
+	base.With("voice", voice and hasKey).With("method", HealthMethod).With("hint", hint)
 FailMessage(debug Boolean, status Number, detail Text) Text
 	LiveSetup("").FailMessage(false, 0, "") is "Luke could not start (no response from Gemini)"
 	LiveSetup("").FailMessage(true, 502, "bad") is "Luke could not start (502): bad"

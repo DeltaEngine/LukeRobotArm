@@ -16,6 +16,7 @@ npm install
 Create a `.env` file next to `package.json` (it is git-ignored, never commit it):
 ```ini
 GEMINI_API_KEY=your-gemini-key   # or GOOGLE_API_KEY, needed for "Ask Luke" on #assembly
+LUKE_VOICE=1                     # the voice of Ask Luke is off without it, see server/EXCHANGE.md
 LUKE_MONGO_URL=mongodb://...     # optional, catalog/prices and control limits
 ```
 

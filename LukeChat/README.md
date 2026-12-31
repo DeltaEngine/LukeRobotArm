@@ -16,5 +16,5 @@ Build native binary: `strict build LukeChat/LukeChat.strict`
 | `Visitor` | the key a caller is counted under: address without the port IIS adds, IPv6 by its /64 network |
 | `CatalogStore` | 30-second catalog cache reading Mongo via `prices.mjs --catalog-json` when `LUKE_MONGO_URL` is set, a failed read is kept as long |
 | `TokenPending` | non-blocking Gemini token request handle polled alongside incoming HTTP callers |
-| `EnvConfig` | `.env` file loading, prompt/prices path resolution, `GEMINI_API_KEY` / port 8788 / debug config |
+| `EnvConfig` | `.env` file loading, prompt/prices path resolution, `GEMINI_API_KEY` / port 8788 / debug config / `LUKE_VOICE=1` turns the voice on |
 | `LukeChat` | concurrent TCP HTTP server (`Socket.Local`), async `auth_tokens` minting (`Http.Start`/`Poll`), request logs without key or IP |

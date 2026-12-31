@@ -40,6 +40,8 @@ function tidySpeech(s: string): string {
   return callStrict<string>({ op: 'tidySpeech', text: s });
 }
 
+const GREETING = 'Hi, I am Luke, I can guide you through the assembly of the robot arm. Enable your microphone and say start to begin.';
+
 export default function Assembly() {
   const container = loadPage(html, 'page assembly-page');
   bindNavLinks(container);
@@ -147,7 +149,20 @@ export default function Assembly() {
     },
   });
 
-  void live.start();
+  // The voice costs credit at Google, so the chat server says in its health answer whether it is on.
+  // Off, an older server or no answer: the page stays as it is written, with nothing to press that then fails.
+  let voiceOn = false;
+  void fetch('/api/luke-session')
+    .then((res) => res.json())
+    .then((health) => {
+      if (disposed || health?.voice !== true) return;
+      voiceOn = true;
+      (container.querySelector('#askLukeOff') as HTMLElement).hidden = true;
+      form.hidden = false;
+      if (!greetingDone && logEl.firstElementChild) logEl.firstElementChild.textContent = GREETING;
+      void live.start();
+    })
+    .catch(() => undefined);
 
   function findStepIndex(target: number | string): number {
     return callStrict<number>({ op: 'findStepIndex', target });
@@ -275,7 +290,7 @@ export default function Assembly() {
       if (v) v.pause();
     });
     releaseAwake();
-    live.stop();
+    if (voiceOn) live.stop();
   };
 
   return container;

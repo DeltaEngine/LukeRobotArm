@@ -16,18 +16,30 @@ export default function Voice() {
 
   let recognition: any = null;
   let listening = false;
+  let failed = false; // the status keeps what went wrong, "Stopped" does not replace it
 
   function setVoiceStatus(text: string, active = false) {
     statusEl.textContent = text;
     statusEl.classList.toggle('active', active);
   }
 
+  /** Calm words and the other ways to move the arm, when this browser or device has no voice. */
+  function sayOff(why: string) {
+    setVoiceStatus(`Voice control is not available at the moment: ${why}`);
+    (container.querySelector('#voiceOff') as HTMLElement).hidden = false;
+  }
+  // Said from the start, not after a press: a browser without speech recognition, a device without a microphone.
+  const startBtn = container.querySelector('#startVoiceBtn') as HTMLButtonElement;
+  if (!SpeechRecognition) sayOff('this browser has no speech recognition.');
+  else {
+    void navigator.mediaDevices?.enumerateDevices().then((devices) => {
+      if (!devices.some((device) => device.kind === 'audioinput')) sayOff('no microphone was found on this device.');
+    }, () => undefined);
+  }
+  startBtn.disabled = !SpeechRecognition;
+
   function startListening() {
-    if (!SpeechRecognition) {
-      setVoiceStatus('Speech recognition is not supported in this browser.');
-      log('Speech recognition not supported.');
-      return;
-    }
+    failed = false;
     if (!isConnected()) {
       setVoiceStatus('Not connected — connect to Luke first (commands still show locally).');
     }
@@ -71,9 +83,11 @@ export default function Voice() {
     };
 
     recognition.onerror = (e: any) => {
-      setVoiceStatus('Speech error: ' + (e.error || 'unknown'));
+      if (['audio-capture', 'not-allowed', 'service-not-allowed'].includes(e.error)) sayOff('the browser got no microphone.');
+      else setVoiceStatus('Speech error: ' + (e.error || 'unknown'));
       log('Speech error: ' + e.error);
       listening = false;
+      failed = true;
     };
 
     recognition.onend = () => {
@@ -84,7 +98,7 @@ export default function Voice() {
           listening = false;
           setVoiceStatus('Stopped');
         }
-      } else {
+      } else if (!failed) {
         setVoiceStatus('Stopped');
       }
     };
@@ -107,7 +121,7 @@ export default function Voice() {
     setVoiceStatus('Stopped');
   }
 
-  container.querySelector('#startVoiceBtn')?.addEventListener('click', startListening);
+  startBtn.addEventListener('click', startListening);
   container.querySelector('#stopVoiceBtn')?.addEventListener('click', stopListening);
   // A phrase moves the arm from this page, and a spoken "stop" is not heard in every room.
   container.querySelector('#stopRobotBtn')?.addEventListener('click', () => sendCommand('stop'));

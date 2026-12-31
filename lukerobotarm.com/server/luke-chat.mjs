@@ -194,11 +194,15 @@ function failMsg(debug, status, detail) {
   return `Luke could not start (Gemini HTTP ${status})`;
 }
 
+// The voice costs credit at Google. Off (the default) no visitor uses a session and Google is not asked.
+const VOICE_OFF = "Luke's voice is not available at the moment.";
+
 /**
  * @param {{ userId?: unknown, lang?: unknown }} body
- * @param {{ apiKey: string, ip?: string, debug?: boolean }} env
+ * @param {{ apiKey: string, ip?: string, debug?: boolean, voice?: boolean }} env
  */
 export async function handleLukeSession(body, env) {
+  if (!env.voice) return { status: 503, json: { error: VOICE_OFF } };
   if (!env.apiKey) {
     console.error('[luke-session] GEMINI_API_KEY missing');
     return {
@@ -376,14 +380,19 @@ export function isLukeApi(url) {
   return path.includes('/api/luke-session') || path.includes('/api/luke-chat');
 }
 
+/** `voice` is the switch the Assembly page reads: only when it is true the page starts Ask Luke. */
 export function lukeHealth(env) {
+  const voice = Boolean(env.voice && env.apiKey);
+  const on = 'Open the Assembly page, or POST JSON. A GET in the browser is only this health check.';
+  const off = 'The voice is off. Set LUKE_VOICE=1 on the Node process or in .env next to package.json, then restart node --listen.';
   return {
     ok: true,
     hasKey: Boolean(env.apiKey),
     debug: Boolean(env.debug),
+    voice,
     method: 'POST /api/luke-session  with JSON { userId, lang }',
     hint: env.apiKey
-      ? 'Open the Assembly page, or POST JSON. A GET in the browser is only this health check.'
+      ? voice ? on : off
       : 'GEMINI_API_KEY is empty. Set it on the Node process or in .env next to package.json, then restart node --listen.',
   };
 }
@@ -416,8 +425,12 @@ function assert(cond, msg) {
 }
 
 if (process.argv.includes('--self-check')) {
-  const missing = await handleLukeSession({ userId: 'u1' }, { apiKey: '' });
+  const missing = await handleLukeSession({ userId: 'u1' }, { apiKey: '', voice: true });
   assert(missing.status === 500, 'missing key should be 500');
+  const off = await handleLukeSession({ userId: 'u1' }, { apiKey: 'k' });
+  assert(off.status === 503 && off.json.error === VOICE_OFF && !store.users.size, 'voice off: said calmly, no session used');
+  assert(lukeHealth({ apiKey: 'k', voice: true }).voice && !lukeHealth({ apiKey: 'k' }).voice, 'health carries the voice switch');
+  assert(!lukeHealth({ apiKey: '', voice: true }).voice, 'no voice without a key');
 
   const s = { users: new Map(), ips: new Map(), active: new Map() };
   const a = takeSessionSlot({ userId: 'u', ip: '1.1.1.1', now: 1, debug: false }, s);
@@ -495,6 +508,7 @@ if (process.argv.includes('--listen')) {
   const port = Number(process.env.LUKE_CHAT_PORT || 8787);
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
   const debug = process.env.LUKE_DEBUG === '1' || (process.env.NODE_ENV !== 'production' && process.env.LUKE_RELEASE !== '1');
+  const voice = process.env.LUKE_VOICE === '1';
   http
     .createServer(async (req, res) => {
       console.log(new Date().toISOString(), req.method, req.url, 'cl', req.headers['content-length'] || 0);
@@ -518,7 +532,7 @@ if (process.argv.includes('--listen')) {
           res.end(cat.json ? JSON.stringify(cat.json) : '');
           return;
         }
-        const out = await handleLukeRequest(req, { apiKey, debug });
+        const out = await handleLukeRequest(req, { apiKey, debug, voice });
         res.writeHead(out.status, { 'Content-Type': 'application/json' });
         res.end(out.json ? JSON.stringify(out.json) : '');
       } catch (err) {
@@ -529,7 +543,7 @@ if (process.argv.includes('--listen')) {
     })
     .listen(port, '127.0.0.1', () => {
       console.log(
-        `luke-session listening on 127.0.0.1:${port} (${debug ? 'debug' : 'release'} limits, hasKey=${Boolean(apiKey)})`,
+        `luke-session listening on 127.0.0.1:${port} (${debug ? 'debug' : 'release'} limits, hasKey=${Boolean(apiKey)}, voice=${voice})`,
       );
     });
 }

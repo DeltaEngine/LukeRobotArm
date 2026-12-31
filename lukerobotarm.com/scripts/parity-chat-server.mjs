@@ -41,6 +41,7 @@ const normalizeNl = (s) => s.replace(/\r\n/g, '\n');
 for (let i = 0; i < 200; i++) {
   const debug = i % 2 === 1;
   const hasKey = i % 3 === 0;
+  const voice = i % 4 < 2;
   const lang = langs[i % langs.length];
   const resume = resumes[i % resumes.length];
   const maxTokens = debug ? 2048 : 1024;
@@ -50,8 +51,8 @@ for (let i = 0; i < 200; i++) {
     exp: limitsFor(debug),
   });
   cases.push({
-    req: { op: 'lukeHealth', hasKey, debug },
-    exp: lukeHealth({ apiKey: hasKey ? 'test' : '', debug }),
+    req: { op: 'lukeHealth', hasKey, debug, voice },
+    exp: lukeHealth({ apiKey: hasKey ? 'test' : '', debug, voice }),
   });
   cases.push({
     req: { op: 'promptFor', lang },
@@ -130,6 +131,7 @@ const serverProc = spawn('python', [memoryLimit, '0.25', exePath], {
     GOOGLE_API_KEY: '',
     LUKE_RELEASE: '1',
     LUKE_DEBUG: '',
+    LUKE_VOICE: '1',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -189,7 +191,7 @@ try {
           if (hc.body) yield Buffer.from(hc.body);
         },
       };
-      const exp = await handleLukeRequest(fakeReq, { apiKey: '', debug: false });
+      const exp = await handleLukeRequest(fakeReq, { apiKey: '', debug: false, voice: true });
       assert.equal(res.status, exp.status, `HTTP status ${hc.method} ${hc.path}`);
       assert.deepEqual(gotJson, exp.json, `HTTP body ${hc.method} ${hc.path}`);
     }

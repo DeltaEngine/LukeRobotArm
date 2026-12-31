@@ -18,6 +18,7 @@ constant HttpTooLarge = 413
 constant HttpMethodNotAllowed = 405
 constant HttpServerError = 500
 constant HttpBadGateway = 502
+constant HttpUnavailable = 503
 constant OkResult = "ok"
 constant ErrorKey = "error"
 constant UserIdKey = "userId"
@@ -136,7 +137,7 @@ ServeCatalog(req ChatHttp, allowed Text) ChatOutcome slow
 	ChatOutcome(LukeChat(logger, config, store, setupHelper, nextCat, pendings), HttpOk, nextCat.Body, true, allowed)
 HandleLukeRoute(caller Caller, req ChatHttp, allowed Text) ChatOutcome slow
 	if req.Method is GetMethod and ChatHttp.IsLukeApi(req.Path)
-		health = setupHelper.HealthWriter(config.ApiKey is not "", config.IsDebug).text
+		health = setupHelper.HealthWriter(config.ApiKey is not "", config.IsDebug, config.IsVoiceOn).text
 		return ChatOutcome(value, HttpOk, health, false, allowed)
 	fields = Json(req.FieldsJson)
 	if req.Method is PostMethod and req.Path.EndsWith(SessionEndSuffix)
@@ -147,9 +148,10 @@ HandleLukeRoute(caller Caller, req ChatHttp, allowed Text) ChatOutcome slow
 	errJson = JsonWriter.Object.With(ErrorKey, "Not found").With("url", req.Path).text
 	ChatOutcome(value, HttpNotFound, errJson, false, allowed)
 StartSession(caller Caller, req ChatHttp, fields Json, allowed Text) ChatOutcome slow
-	if config.ApiKey is ""
-		errJson = JsonWriter.Object.With(ErrorKey, LiveSetup.KeyMissingError).text
-		return ChatOutcome(value, HttpServerError, errJson, false, allowed)
+	if config.IsVoiceOn is false or config.ApiKey is ""
+		refusal = config.IsVoiceOn then LiveSetup.KeyMissingError else LiveSetup.VoiceOffError
+		errJson = JsonWriter.Object.With(ErrorKey, refusal).text
+		return ChatOutcome(value, config.IsVoiceOn then HttpServerError else HttpUnavailable, errJson, false, allowed)
 	ip = ChatCors.ClientIp(req, LocalPeer)
 	nextStore = store.Take((fields(UserIdKey) to Text).Trim, ip, (Time.Now * 1000).Floor, config.IsDebug)
 	res = Json(nextStore.Reply)

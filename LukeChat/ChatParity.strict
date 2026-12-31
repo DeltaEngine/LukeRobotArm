@@ -15,7 +15,7 @@ HandleLine(line Text) Text
 	if op is "limitsFor"
 		return SessionLimits.LimitsWriter(json(DebugKey).IsTrue).text
 	if op is "lukeHealth"
-		return setupHelper.HealthWriter(json("hasKey").IsTrue, json(DebugKey).IsTrue).text
+		return setupHelper.HealthWriter(json("hasKey").IsTrue, json(DebugKey).IsTrue, json("voice").IsTrue).text
 	if op is "promptFor"
 		return JsonWriter.Object.Quote(setupHelper.PromptFor(json(LangKey) to Text))
 	op is "liveSetup" then LiveSetupCall(json) else HandleRouteOrSeed(op, json)

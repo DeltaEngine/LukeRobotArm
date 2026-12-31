@@ -586,6 +586,14 @@ body:has(.assembly-page) .content {
   align-items: center;
 }
 
+.ask-luke-row[hidden] { display: none; }
+
+.ask-luke-off {
+  margin: 0;
+  font-size: 0.95rem;
+  color: #bbb;
+}
+
 .ask-luke-row input {
   flex: 1;
   min-width: 0;

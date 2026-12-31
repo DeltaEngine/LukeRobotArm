@@ -47,7 +47,7 @@ try {
   const ask = (userId, forwarded) => handleLukeRequest({
     method: 'POST', url: '/api/luke-session', headers: { 'x-forwarded-for': forwarded }, socket: { remoteAddress: '127.0.0.1' },
     async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ userId })); },
-  }, { apiKey: 'test-key', debug: false });
+  }, { apiKey: 'test-key', debug: false, voice: true });
   const v4 = [];
   for (let visit = 0; visit < 5; visit++) v4.push((await ask(`port-user-${visit}`, `6.6.6.6, 203.0.113.77:${40000 + visit}`)).status);
   assert.deepEqual(v4, [200, 200, 200, 429, 429], 'IPv4 with a new port and a new user id each time');
@@ -70,7 +70,7 @@ globalThis.fetch = async (_url, opts) => {
   return new Response(JSON.stringify({ error: { message: 'bad setup' } }), { status: 400 });
 };
 try {
-  const res = await handleLukeSession({ userId: 'lock-test-user', lang: 'en' }, { apiKey: 'test-key', ip: '203.0.113.50', debug: false });
+  const res = await handleLukeSession({ userId: 'lock-test-user', lang: 'en' }, { apiKey: 'test-key', ip: '203.0.113.50', debug: false, voice: true });
   assert.equal(res.status, 502, 'refused locked setup must return 502, not unlocked token');
   assert.equal(seenBodies.length, 1, 'must not retry without bidiGenerateContentSetup');
   assert.ok(seenBodies[0].bidiGenerateContentSetup, 'only locked setup request is sent');
@@ -81,7 +81,7 @@ try {
 // 3. CORS: only lukerobotarm.com, the same address without IIS, and loopback in debug may call; never '*'.
 const testPort = 8789;
 const proc = spawn(process.execPath, [resolve(import.meta.dirname, '../server/luke-chat.mjs'), '--listen'], {
-  env: { ...process.env, LUKE_CHAT_PORT: String(testPort), LUKE_RELEASE: '1', LUKE_DEBUG: '', GEMINI_API_KEY: '' },
+  env: { ...process.env, LUKE_CHAT_PORT: String(testPort), LUKE_RELEASE: '1', LUKE_DEBUG: '', LUKE_VOICE: '1', GEMINI_API_KEY: '', GOOGLE_API_KEY: '' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 try {

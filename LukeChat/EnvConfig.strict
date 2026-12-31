@@ -7,6 +7,7 @@ constant GoogleKeyEnv = "GOOGLE_API_KEY"
 constant PortEnv = "LUKE_CHAT_PORT"
 constant DebugEnv = "LUKE_DEBUG"
 constant ReleaseEnv = "LUKE_RELEASE"
+constant VoiceEnv = "LUKE_VOICE"
 constant NodeEnv = "NODE_ENV"
 constant MongoEnv = "LUKE_MONGO_URL"
 constant PromptFileEnv = "LUKE_CHAT_PROMPT_FILE"
@@ -88,6 +89,10 @@ TokenUrl Text
 IsDebug Boolean
 	EnvConfig.Empty.IsDebug or true
 	Get(DebugEnv) is "1" then true else Get(NodeEnv) is not "production" and Get(ReleaseEnv) is not "1"
+IsVoiceOn Boolean
+	EnvConfig(Dictionary(Text, Text).set(VoiceEnv, "1")).IsVoiceOn
+	EnvConfig(Dictionary(Text, Text).set(VoiceEnv, "0")).IsVoiceOn is false
+	Get(VoiceEnv) is "1"
 LoadPrompt Text slow
 	EnvConfig.Empty.LoadPrompt.Length >= 0
 	fromEnv = Get(PromptFileEnv)

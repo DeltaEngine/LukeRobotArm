@@ -48,7 +48,7 @@ let exitCode = null;
 // Leave LUKE_CHAT_PORT unset on purpose to verify the default port is 8788 (never 8787 while 8787 is live).
 const server = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
   cwd: resolve(import.meta.dirname, '../..'),
-  env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_CHAT_TOKEN_URL: tokenUrl, GEMINI_API_KEY: KEY, GOOGLE_API_KEY: '', LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '' },
+  env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_CHAT_TOKEN_URL: tokenUrl, GEMINI_API_KEY: KEY, GOOGLE_API_KEY: '', LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '', LUKE_VOICE: '1' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 server.stdout.on('data', (chunk) => { log += chunk; });
@@ -82,11 +82,11 @@ async function call(method, url, body, headers = {}, limit = 8000) {
   return { ...answer, json: json ? JSON.parse(json) : null };
 }
 /** The same request to luke-chat.mjs, in this process. */
-async function callOld(method, url, body, headers = {}) {
+async function callOld(method, url, body, headers = {}, voice = true) {
   const text = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
   const lower = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
   const request = { method, url, headers: { 'content-type': 'application/json', ...lower }, socket: { remoteAddress: '127.0.0.1' }, async *[Symbol.asyncIterator]() { if (text) yield Buffer.from(text); } };
-  const { status, json } = await handleLukeRequest(request, { apiKey: KEY, debug: false });
+  const { status, json } = await handleLukeRequest(request, { apiKey: KEY, debug: false, voice });
   return { status, json: json ?? null };
 }
 const from = (address) => ({ 'X-Forwarded-For': address });
@@ -318,10 +318,15 @@ const mongoServer = net.createServer((sock) => {
 });
 await new Promise((done) => mongoServer.listen(0, '127.0.0.1', done));
 const mongoUrl = `mongodb://127.0.0.1:${mongoServer.address().port}/Luke`;
+// These servers run without LUKE_VOICE=1, the voice is off: this token service must never be asked.
+let askedWhileOff = 0;
+const quiet = http.createServer((request, response) => { askedWhileOff++; response.end('{}'); });
+await new Promise((done) => quiet.listen(0, '127.0.0.1', done));
 async function withDatabase(test) {
   const proc = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
     cwd: resolve(import.meta.dirname, '../..'),
-    env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_MONGO_URL: mongoUrl, LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '', GEMINI_API_KEY: KEY },
+    env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_MONGO_URL: mongoUrl, LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '', LUKE_VOICE: '', GEMINI_API_KEY: KEY, GOOGLE_API_KEY: '',
+      LUKE_CHAT_TOKEN_URL: `http://127.0.0.1:${quiet.address().port}/v1beta/auth_tokens` },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let mongoLog = '';
@@ -341,6 +346,15 @@ try {
   await withDatabase(async () => {
     const { status, json } = await call('GET', '/api/catalog');
     assert.deepEqual([status, json.source, json.catalog.prices.models.mini, json.catalog.control.joints[0].max], [200, 'mongo', 299, 90]);
+    // 5b. The voice is off: the health answer says so, a session is refused calmly and costs the visitor nothing.
+    const whileOff = [['GET', '/api/luke-session', undefined, {}], ['POST', '/api/luke-session', { userId: 'rosa-0030' }, from('203.0.113.30')]];
+    for (const request of whileOff) {
+      const answer = await call(...request);
+      same({ status: answer.status, json: answer.json }, await callOld(...request, false), `voice off, ${request[0]}`);
+      assert.deepEqual([answer.status, answer.json.voice ?? answer.json.error], request[0] === 'GET' ? [200, false] : [503, "Luke's voice is not available at the moment."]);
+    }
+    assert.equal(askedWhileOff, 0, 'with the voice off the token service was asked');
+    comparisons += 3;
   });
   // 6. A database that greets and then hangs: one wait up to the time limit, then the next visitors do not wait again.
   mongoHangs = true;
@@ -354,6 +368,7 @@ try {
   comparisons += 2;
 } finally {
   mongoServer.close();
+  quiet.close();
 }
 
 console.log(`chat server check ok (${comparisons} comparisons, ${logLines.length} lines in the log)`);

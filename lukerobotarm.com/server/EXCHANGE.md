@@ -1,7 +1,8 @@
 # Exchange of the chat server and the site
 
 Nothing below has been done. Each part is the owner's decision. The parts do not depend on each other:
-the new site works with the old chat server and the old site with the new one.
+the new site works with the old chat server and the old site with the new one. Only the voice of Ask Luke
+needs both new ones and its switch, see "The voice of Ask Luke" below.
 
 ## Read this first: the chat exchanges itself at the next restart
 
@@ -25,8 +26,8 @@ curl.exe -s http://127.0.0.1:8787/api/luke-session
 curl.exe -s -o NUL -w "%{http_code}`n" -H "Origin: https://evil.example" https://lukerobotarm.com/api/luke-session
 ```
 
-Good: the first answer has `"ok":true,"hasKey":true,"debug":false`, the second is `403` (the old program says `200`).
-Then open https://lukerobotarm.com/#assembly and start Ask Luke once.
+Good: the first answer has `"ok":true,"hasKey":true,"debug":false` and `"voice":false` (or `true` with the
+switch below), the second is `403` (the old program says `200`). Then open https://lukerobotarm.com/#assembly.
 
 **Way back (1 minute):** in the repository folder take the file that ran until 2026-12-30, then run the lines
 above again (the second answer is then `200`). Tried on another port beside today's other files.
@@ -41,6 +42,24 @@ What the new program does differently: sessions are counted per visitor address 
 /64 network for IPv6 (before, every request counted as a new address); only our own pages may call
 (`http` and `https`, with and without `www`, no `*`); a token is never given without the locked setup;
 a request body ends at 64 KB.
+
+## The voice of Ask Luke: off until `LUKE_VOICE=1`
+
+The voice costs credit at Google. Without credit every session ended after a second, so the voice is a switch
+of the chat server now, and it is **off** unless the server is started with `LUKE_VOICE=1`.
+
+- Off: `GET /api/luke-session` answers `"voice":false`. The Assembly page then says from its first moment that
+  Luke's voice is not available at the moment, keeps the videos and written steps and links to Control, Voice and
+  Modules. A session request is answered with 503 and the same sentence, uses no session of the visitor and
+  asks Google nothing. The old site shows that sentence in place of its endless tries.
+- On: put the line `LUKE_VOICE=1` into `lukerobotarm.com\.env` (not in git, create the file if it is missing),
+  then run the lines of part 1. The first answer then has `"voice":true`. No new build of the site.
+  Remove the line and run the lines again to turn it off.
+- The new site with the old chat server stays quiet as well: that server does not answer `voice` at all.
+- The page named Voice (`#voice`) uses the speech recognition of the browser and no Google credit. It is not
+  switched. It says from the start when the browser has no speech recognition or the device no microphone.
+
+`LukeChat.exe` reads the same switch from the same places.
 
 ## 2. Site
 
