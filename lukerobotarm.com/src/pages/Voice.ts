@@ -1,5 +1,5 @@
 import html from './Voice.html?raw';
-import { isConnected, mountConnectionPanel, sendVoice, log } from '../robot';
+import { isConnected, mountConnectionPanel, sendCommand, sendVoice, log } from '../robot';
 import { callStrict, initStrict, isStrictReady } from '../strictBridge.ts';
 import { loadPage } from './loadPage';
 
@@ -109,6 +109,8 @@ export default function Voice() {
 
   container.querySelector('#startVoiceBtn')?.addEventListener('click', startListening);
   container.querySelector('#stopVoiceBtn')?.addEventListener('click', stopListening);
+  // A phrase moves the arm from this page, and a spoken "stop" is not heard in every room.
+  container.querySelector('#stopRobotBtn')?.addEventListener('click', () => sendCommand('stop'));
 
   (container as any)._cleanup = () => {
     stopListening();

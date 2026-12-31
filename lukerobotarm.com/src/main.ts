@@ -24,6 +24,8 @@ const PAGE_TITLES: Record<string, string> = {
 };
 
 const wasmPages = new Set(['assembly', 'guides', 'connect', 'shop', 'voice', 'camera']);
+// The pages that connect a robot. While one of them is not there, the place it would be in has a Stop.
+const robotPages = new Set(['connect', 'voice']);
 const catalogPages = new Set(['connect', 'shop']);
 
 const pageMap: Record<string, PageLoader> = {
@@ -98,6 +100,14 @@ function stopRobot(note: HTMLElement) {
   });
 }
 
+const STOP_ROW = `<p id="stopRow"><button type="button" class="btn-stop" id="stopRobotBtn">■ Stop the robot</button> <span id="stopNote"></span></p>`;
+
+/** The Stop of a page that is not there: for a robot in use, or when a page that connects one was asked for. */
+function wireStopRow(wanted: string) {
+  content!.querySelector<HTMLElement>('#stopRow')!.hidden = !isConnected() && !robotPages.has(hashAliases[wanted] ?? wanted);
+  content!.querySelector('#stopRobotBtn')?.addEventListener('click', () => stopRobot(content!.querySelector('#stopNote')!));
+}
+
 /**
  * Some pages need LukeWeb.wasm after the page is shown. When it is missing or fails, say so: never an empty page.
  * The page with the Stop button is gone then, so a robot in use or asked for (`wanted`) gets a Stop here.
@@ -109,19 +119,20 @@ function showFailure(error: unknown, wanted = '') {
   content.innerHTML = `<section class="content-section"><h2>This page did not load completely</h2>
     <p class="lead">A part of the site could not be loaded. Please check your connection and load the page again.</p>
     <p><button type="button" class="btn-primary" id="reloadBtn">Load again</button></p>
-    <p id="stopRow"><button type="button" class="btn-stop" id="stopRobotBtn">■ Stop the robot</button> <span id="stopNote"></span></p>
+    ${STOP_ROW}
     <p id="failureDetail"></p></section>`;
   content.querySelector('#reloadBtn')?.addEventListener('click', () => location.reload());
-  content.querySelector<HTMLElement>('#stopRow')!.hidden = !isConnected() && (hashAliases[wanted] ?? wanted) !== 'connect';
-  content.querySelector('#stopRobotBtn')?.addEventListener('click', () => stopRobot(content.querySelector('#stopNote')!));
+  wireStopRow(wanted);
   content.querySelector('#failureDetail')!.textContent = error instanceof Error ? error.message : String(error);
 }
 
+/** On a slow line the WASM takes up to 30 seconds: a robot that moves must not wait that long for its Stop. */
 function showLoadingShell(page: string) {
   if (!content) return;
   clearActivePage();
   const title = PAGE_TITLES[page] || 'Luke';
-  content.innerHTML = `<section class="content-section"><h2>${title}</h2><p class="lead">Loading…</p></section>`;
+  content.innerHTML = `<section class="content-section"><h2>${title}</h2><p class="lead">Loading…</p>${STOP_ROW}</section>`;
+  wireStopRow(page);
   setActiveButton(page);
   content.scrollTop = 0;
   window.scrollTo(0, 0);
@@ -166,8 +177,6 @@ function showPage(raw: string) {
     }, (error) => {
       if (token === navToken) showFailure(error, raw);
     });
-    if (page === 'overview') mountBuiltPage('overview', Overview, fragment);
-    else if (page === 'modules') mountBuiltPage('modules', Modules, fragment);
     return;
   }
 

@@ -2,6 +2,7 @@
 // One Chrome, headless and without the GPU, never Edge. Every page at desktop and phone width: it shows something,
 // nothing sticks out sideways, no error in the console, the camera and voice pages cope without a device, and a
 // LukeWeb.wasm or LukeWeb.js that does not load gives a message with a button, never an empty page.
+// Wherever a robot can be connected there is a Stop that reaches it, also while the WASM is still on its way.
 // SHOTS=<folder> keeps a picture of every page.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -23,6 +24,8 @@ const TYPES = {
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.ico': 'image/x-icon', '.txt': 'text/plain',
 };
 
+// A slow line: so many ms the WASM takes.
+let wasmWaits = 0;
 // The site as IIS serves it, without the chat: the catalog is the seed, a session is refused.
 const site = http.createServer((request, response) => {
   const path = decodeURIComponent(new URL(request.url, 'http://site').pathname);
@@ -31,7 +34,7 @@ const site = http.createServer((request, response) => {
   if (path.startsWith('/api/')) return send(500, 'application/json', JSON.stringify({ error: 'No chat in this check' }));
   const file = join(dist, path === '/' ? 'index.html' : path);
   if (!file.startsWith(dist) || !existsSync(file) || !statSync(file).isFile()) return send(404, 'text/plain', 'Not found');
-  send(200, TYPES[extname(file)] ?? 'application/octet-stream', readFileSync(file));
+  setTimeout(() => send(200, TYPES[extname(file)] ?? 'application/octet-stream', readFileSync(file)), path.endsWith('/LukeWeb.wasm') ? wasmWaits : 0);
 });
 await new Promise((done) => site.listen(0, '127.0.0.1', done));
 const origin = `http://127.0.0.1:${site.address().port}`;
@@ -126,6 +129,7 @@ try {
         if (kb > 270) failures.push(`first page too large: ${kb} KB > 270 KB`);
         if (seen.allFiles.some((p) => p.includes('/strict/LukeWeb.'))) failures.push(`#overview loaded Strict WASM: ${seen.allFiles.filter((p) => p.includes('/strict/')).join(', ')}`);
       }
+      if (hash === 'overview' && seen.allFiles.filter((p) => p === '/api/catalog').length !== 1) failures.push(`${screen} #overview asked for the prices ${seen.allFiles.filter((p) => p === '/api/catalog').length} times`);
       if (hash === 'modules' && seen.allFiles.some((p) => p.includes('/strict/LukeWeb.'))) {
         failures.push(`${screen} #modules loaded Strict WASM`);
       }
@@ -156,6 +160,29 @@ try {
       };` });
     const stopsSent = async () => (await page(`window.sentToRobot.filter((data) => data === '{"command":"stop"}').length`));
     const pressStop = async () => { await page(`document.querySelector('#stopRobotBtn')?.click()`); await wait(400); };
+    const has = (selector) => page(`Boolean(document.querySelector('${selector}'))`);
+    // The voice page moves the arm too, so it has a Stop of its own.
+    await visit('voice', screens.phone);
+    await page(`document.querySelector('#robotConnectBtn')?.click()`);
+    await wait(300);
+    await pressStop();
+    if ((await stopsSent()) !== 1) failures.push(`the Stop of #voice sent ${await page('JSON.stringify(window.sentToRobot)')}`);
+    // A WASM that takes its time: the Stop is there while the page waits for it, then the page comes.
+    wasmWaits = 3000;
+    for (const [hash, arrived] of [['connect', '#stopBtn'], ['shop', '#shopFrame']]) {
+      await send('Page.navigate', { url: 'about:blank' });
+      await send('Page.navigate', { url: `${origin}/#${hash}` });
+      for (const end = Date.now() + 2500; Date.now() < end && !(await has('#stopRow'));) await wait(50);
+      const waiting = await page(`document.querySelector('.content')?.innerText ?? ''`);
+      if (!/Loading…/.test(waiting)) failures.push(`with a slow WASM #${hash} shows "${waiting.slice(0, 60)}" instead of Loading`);
+      if (hash === 'connect') {
+        await pressStop();
+        if ((await stopsSent()) !== 1) failures.push(`while the WASM loads the Stop on #connect sent ${await page('JSON.stringify(window.sentToRobot)')}`);
+      } else if ((await page(`document.querySelector('#stopRow')?.hidden`)) !== true) failures.push(`while the WASM loads #${hash} offers to stop a robot nobody asked for`);
+      for (const end = Date.now() + 15_000; Date.now() < end && (await has('#stopRow'));) await wait(100);
+      if ((await has('#stopRow')) || !(await has(arrived))) failures.push(`after a slow WASM the page #${hash} did not come`);
+    }
+    wasmWaits = 0;
     for (const lost of ['LukeWeb.wasm', 'LukeWeb.js']) {
       await send('Network.setBlockedURLs', { urls: [`*/strict/${lost}`] });
       const overviewSeen = await visit('overview', screens.phone, 40_000);
