@@ -1,4 +1,4 @@
-# Run elevated on the IIS box. Writes the /api reverse proxy into applicationHost.config
+﻿# Run elevated on the IIS box. Writes the /api reverse proxy into applicationHost.config
 # (web.config <rewrite> is locked on this server → 500.19).
 # Usage: powershell -ExecutionPolicy Bypass -File server\iis-luke-proxy.ps1
 $ErrorActionPreference = 'Stop'
@@ -40,7 +40,7 @@ if (Test-Path $poison) {
 
 $config = $mgr.GetApplicationHostConfiguration()
 $err = $config.GetSection('system.webServer/httpErrors', $siteName)
-$err.SetAttributeValue('errorMode', 'Detailed')
+$err.SetAttributeValue('errorMode', 'DetailedLocalOnly')
 $err.SetAttributeValue('existingResponse', 'PassThrough')
 
 $proxy = $config.GetSection('system.webServer/proxy')
@@ -59,7 +59,7 @@ $action.SetAttributeValue('type', 'Rewrite')
 $action.SetAttributeValue('url', 'http://127.0.0.1:8787/{R:0}')
 $rules.Add($rule)
 $mgr.CommitChanges()
-Write-Host 'Wrote rewrite + detailed errors to applicationHost.'
+Write-Host 'Wrote rewrite + DetailedLocalOnly errors to applicationHost.'
 
 try {
   $n = Invoke-WebRequest -Uri 'http://127.0.0.1:8787/api/luke-session' -UseBasicParsing

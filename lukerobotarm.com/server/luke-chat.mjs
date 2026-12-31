@@ -230,16 +230,11 @@ export async function handleLukeSession(body, env) {
 
   // REST field is bidiGenerateContentSetup (BidiGenerateContentSetup).
   // SDK's liveConnectConstraints is a different shape and 400s the token call.
-  let minted = await mintAuthToken(env.apiKey, {
+  // Never fall back to an unlocked token if the constrained setup is refused.
+  const minted = await mintAuthToken(env.apiKey, {
     ...base,
     bidiGenerateContentSetup: setup,
   });
-  let constrained = true;
-  if (!minted.ok) {
-    console.warn('[luke-session] locked setup token failed', minted.status, minted.raw.slice(0, 500));
-    minted = await mintAuthToken(env.apiKey, base);
-    constrained = false;
-  }
 
   if (!minted.ok) {
     endSessionSlot(userId, store);
@@ -260,7 +255,7 @@ export async function handleLukeSession(body, env) {
     `?access_token=${encodeURIComponent(token)}`;
 
   console.log('[luke-session] ok', {
-    constrained,
+    constrained: true,
     lang,
     sessionMs: slot.lim.sessionMs,
     userId: userId.slice(0, 8),
@@ -312,10 +307,30 @@ export async function readBodyOrQuery(req) {
   return { ...body, userId, lang };
 }
 
+const ALLOWED_ORIGINS = new Set(['https://lukerobotarm.com', 'https://www.lukerobotarm.com']);
+
+export function corsOrigin(origin, debug) {
+  if (typeof origin !== 'string' || !origin) return '';
+  if (ALLOWED_ORIGINS.has(origin)) return origin;
+  if (debug && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(origin)) return origin;
+  return '';
+}
+
+function isLocalProxy(addr) {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
 export function clientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
-  return req.socket?.remoteAddress || 'unknown';
+  const peer = req.socket?.remoteAddress || 'unknown';
+  if (isLocalProxy(peer)) {
+    const rawFwd = req.headers?.['x-forwarded-for'];
+    const fwd = Array.isArray(rawFwd) ? rawFwd.join(',') : rawFwd;
+    if (typeof fwd === 'string' && fwd) {
+      const parts = fwd.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length) return parts[parts.length - 1];
+    }
+  }
+  return peer;
 }
 
 export function isLukeApi(url) {
@@ -337,6 +352,10 @@ export function lukeHealth(env) {
 
 export async function handleLukeRequest(req, env) {
   const url = (req.originalUrl || req.url || '/').split('?')[0];
+  const origin = typeof req.headers?.origin === 'string' ? req.headers.origin : '';
+  if (origin && !corsOrigin(origin, Boolean(env.debug))) {
+    return { status: 403, json: { error: 'Origin not allowed' } };
+  }
   if (req.method === 'OPTIONS') return { status: 204, json: null };
   if (req.method === 'GET' && isLukeApi(url)) {
     return { status: 200, json: lukeHealth(env) };
@@ -443,9 +462,20 @@ if (process.argv.includes('--listen')) {
   http
     .createServer(async (req, res) => {
       console.log(new Date().toISOString(), req.method, req.url, 'cl', req.headers['content-length'] || 0);
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Luke-User, X-Luke-Lang');
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      const allowedOrigin = corsOrigin(origin, debug);
+      res.setHeader('Vary', 'Origin');
       res.setHeader('X-Luke', 'chat');
+      if (allowedOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Luke-User, X-Luke-Lang');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      }
+      if (origin && !allowedOrigin) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Origin not allowed' }));
+        return;
+      }
       try {
         if (isCatalogApi(req.url || '')) {
           const cat = await handleCatalogRequest(req);
