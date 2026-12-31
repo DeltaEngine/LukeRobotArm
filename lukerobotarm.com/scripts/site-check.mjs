@@ -81,7 +81,10 @@ try {
     for (const end = Date.now() + patience; Date.now() < end && !(await page('window.shownAfter > 0'));) await wait(50);
     const first = { requests: loaded.size, bytes: [...loaded.values()].reduce((sum, { bytes }) => sum + bytes, 0), files: [...loaded.values()].map(({ url }) => new URL(url).pathname) };
     await wait(700);
-    return { first, ...(await page(`({ shownAfter: Math.round(window.shownAfter ?? -1), letters: document.querySelector('.content')?.innerText.trim().length ?? 0,
+    for (const end = Date.now() + 3000; Date.now() < end && (await page(`/Loading…/.test(document.querySelector('.content')?.innerText ?? '')`));) await wait(50);
+    const allFiles = [...loaded.values()].map(({ url }) => new URL(url).pathname);
+    return { first, allFiles, ...(await page(`({ shownAfter: window.shownAfter ?? -1, letters: document.querySelector('.content')?.innerText.trim().length ?? 0,
+      strictStarts: performance.getEntriesByType('resource').filter((e) => e.name.includes('/strict/LukeWeb.')).map((e) => ({ name: new URL(e.name).pathname, startTime: e.startTime })),
       wide: document.documentElement.scrollWidth, text: document.querySelector('.content')?.innerText.slice(0, 2000) ?? '' })`)) };
   }
   const shots = process.env.SHOTS && resolve(process.env.SHOTS);
@@ -114,11 +117,27 @@ try {
       if (/did not load completely/.test(seen.text)) failures.push(`${screen} #${hash}: shows the failure message`);
       if (seen.wide > size.width + 1) failures.push(`${screen} #${hash}: ${seen.wide} px wide on a screen of ${size.width}`);
       for (const problem of new Set(problems)) failures.push(`${screen} #${hash}: ${problem.slice(0, 300)}`);
-      rows.push({ screen, page: hash, 'shown after ms': seen.shownAfter, requests: seen.first.requests, 'KB until shown': Math.round(seen.first.bytes / 1024), device: device.replace(/\s+/g, ' ').slice(0, 60) });
+      rows.push({ screen, page: hash, 'shown after ms': Math.round(seen.shownAfter), requests: seen.first.requests, 'KB until shown': Math.round(seen.first.bytes / 1024), device: device.replace(/\s+/g, ' ').slice(0, 60) });
       if (screen === 'desktop' && hash === 'overview') {
-        const files = seen.first.files.filter((path) => existsSync(join(dist, path === '/' ? 'index.html' : path)) && !/\.(mp4|webm)$/.test(path));
+        const files = [...new Set(seen.allFiles)].filter((path) => existsSync(join(dist, path === '/' ? 'index.html' : path)) && !/\.(mp4|webm)$/.test(path));
         const sizes = files.map((path) => readFileSync(join(dist, path === '/' ? 'index.html' : path)));
-        console.log(`first page without videos: ${files.length} files, ${Math.round(sizes.reduce((sum, file) => sum + file.length, 0) / 1024)} KB, ${Math.round(sizes.reduce((sum, file) => sum + gzipSync(file).length, 0) / 1024)} KB with gzip`);
+        const kb = Math.round(sizes.reduce((sum, file) => sum + file.length, 0) / 1024);
+        console.log(`first page without videos: ${files.length} files, ${kb} KB, ${Math.round(sizes.reduce((sum, file) => sum + gzipSync(file).length, 0) / 1024)} KB with gzip`);
+        if (kb > 270) failures.push(`first page too large: ${kb} KB > 270 KB`);
+        if (seen.allFiles.some((p) => p.includes('/strict/LukeWeb.'))) failures.push(`#overview loaded Strict WASM: ${seen.allFiles.filter((p) => p.includes('/strict/')).join(', ')}`);
+      }
+      if (hash === 'modules' && seen.allFiles.some((p) => p.includes('/strict/LukeWeb.'))) {
+        failures.push(`${screen} #modules loaded Strict WASM`);
+      }
+      if (['assembly', 'connect', 'shop', 'voice', 'camera'].includes(hash)) {
+        const early = seen.strictStarts.filter((s) => s.startTime < seen.shownAfter);
+        if (early.length) {
+          failures.push(`${screen} #${hash}: Strict WASM/loader started before page shown (${early.map((s) => `${s.name}@${Math.round(s.startTime)}<${Math.round(seen.shownAfter)}`).join(', ')})`);
+        }
+        if (hasStrict && !seen.allFiles.some((p) => p.includes('/strict/LukeWeb.wasm'))) {
+          failures.push(`${screen} #${hash}: Strict WASM did not load after the page was shown`);
+        }
+        if (/^\s*Loading…/.test(seen.text)) failures.push(`${screen} #${hash}: still stuck on Loading shell`);
       }
     }
   }
@@ -139,7 +158,11 @@ try {
     const pressStop = async () => { await page(`document.querySelector('#stopRobotBtn')?.click()`); await wait(400); };
     for (const lost of ['LukeWeb.wasm', 'LukeWeb.js']) {
       await send('Network.setBlockedURLs', { urls: [`*/strict/${lost}`] });
-      for (const hash of ['overview', 'shop', 'connect', 'luke-step-3']) {
+      const overviewSeen = await visit('overview', screens.phone, 40_000);
+      if (/did not load completely/.test(overviewSeen.text) || !/Meet your Luke Robot Arm/.test(overviewSeen.text)) {
+        failures.push(`without ${lost} #overview should still work without WASM, got "${overviewSeen.text.slice(0, 80)}"`);
+      }
+      for (const hash of ['shop', 'connect', 'luke-step-3']) {
         const seen = await visit(hash, screens.phone, 40_000);
         if (!/did not load completely/.test(seen.text)) failures.push(`without ${lost} #${hash} shows "${seen.text.slice(0, 80)}" after ${seen.shownAfter} ms, not the message`);
         if (!(await page(`Boolean(document.querySelector('#reloadBtn'))`))) failures.push(`without ${lost} #${hash} has no button to load again`);

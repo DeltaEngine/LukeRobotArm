@@ -1,49 +1,67 @@
 import './style.css';
 import './install';
-import { loadCatalog } from './catalog';
-import { initStrict } from './strictBridge';
 import { connect, getHost, isConnected, onStatus, sendCommand } from './robot';
 import Overview from './pages/Overview';
-import Control from './pages/Control';
-import Voice from './pages/Voice';
-import Camera from './pages/Camera';
 import Modules from './pages/Modules';
-import Assembly from './pages/Assembly';
-import Shop from './pages/Shop';
-import Simulator from './pages/Simulator';
-import { isAssemblyAnchor, showLukeSection } from './assembly/lukeChat';
 
 const content = document.querySelector('.content');
 let activeCleanup: (() => void) | null = null;
 let currentPage = 'overview';
+let navToken = 0;
+let wasmReady = false;
+let wasmError: unknown = null;
 
-const pageMap: Record<string, () => HTMLElement> = {
-  overview: Overview,
-  assembly: Assembly,
-  guides: Assembly,
-  connect: Control,
-  shop: Shop,
-  voice: Voice,
-  camera: Camera,
-  modules: Modules,
+type PageFactory = () => HTMLElement;
+type PageLoader = () => Promise<PageFactory>;
+
+const PAGE_TITLES: Record<string, string> = {
+  assembly: 'Assembly',
+  guides: 'Assembly',
+  connect: 'Control',
+  shop: 'Shop',
+  voice: 'Voice Control',
+  camera: 'Camera',
+};
+
+const wasmPages = new Set(['assembly', 'guides', 'connect', 'shop', 'voice', 'camera']);
+const catalogPages = new Set(['connect', 'shop']);
+
+const pageMap: Record<string, PageLoader> = {
+  overview: async () => Overview,
+  modules: async () => Modules,
+  assembly: () => import('./pages/Assembly').then((m) => m.default),
+  guides: () => import('./pages/Assembly').then((m) => m.default),
+  connect: () => import('./pages/Control').then((m) => m.default),
+  shop: () => import('./pages/Shop').then((m) => m.default),
+  voice: () => import('./pages/Voice').then((m) => m.default),
+  camera: () => import('./pages/Camera').then((m) => m.default),
 };
 
 // Arm in 3D of ../LukeControl, #simulator only on `npm run dev`: never in a menu or in dist/.
-if (import.meta.env.DEV) pageMap.simulator = Simulator;
+if (import.meta.env.DEV) {
+  pageMap.simulator = () => import('./pages/Simulator').then((m) => m.default);
+}
 
 const hashAliases: Record<string, string> = { control: 'connect', guides: 'assembly' };
 
-const menuButtons = [
-  'overviewBtn',
-  'assemblyBtn',
-  'connectBtn',
-  'shopBtn',
-];
+const menuButtons = ['overviewBtn', 'assemblyBtn', 'connectBtn', 'shopBtn'];
+
+function isAssemblyAnchorRoute(raw: string): boolean {
+  const id = String(raw || '').replace(/^#/, '').toLowerCase();
+  return (
+    id === 'poweron' ||
+    id === 'wifi' ||
+    id === 'luke-overview' ||
+    id === 'overview' ||
+    /^luke-step-\d{1,2}$/.test(id) ||
+    /^(step-)?([1-9]|1[0-4])$/.test(id)
+  );
+}
 
 function resolvePage(raw: string): string {
   const key = hashAliases[raw] ?? raw;
   if (pageMap[key]) return key;
-  return isAssemblyAnchor(raw) ? 'assembly' : '';
+  return isAssemblyAnchorRoute(raw) ? 'assembly' : '';
 }
 
 function setActiveButton(page: string) {
@@ -56,6 +74,16 @@ function setActiveButton(page: string) {
   });
 }
 
+function clearActivePage() {
+  if (!activeCleanup) return;
+  try {
+    activeCleanup();
+  } catch {
+    /* ignore */
+  }
+  activeCleanup = null;
+}
+
 /** Stops the robot in use, or else the one this browser talked to last. Nothing here asks the WASM. */
 function stopRobot(note: HTMLElement) {
   if (!isConnected()) connect(getHost());
@@ -65,17 +93,19 @@ function stopRobot(note: HTMLElement) {
   off = onStatus((status) => {
     if (status === 'connecting') return;
     queueMicrotask(off);
-    note.textContent = status === 'connected' && sendCommand('stop') ? 'Stop sent.' : `The robot at ${getHost()} does not answer.`;
+    note.textContent =
+      status === 'connected' && sendCommand('stop') ? 'Stop sent.' : `The robot at ${getHost()} does not answer.`;
   });
 }
 
 /**
- * The pages are built with the logic in the WASM. When it is missing or fails, say so: never an empty page.
+ * Some pages need LukeWeb.wasm after the page is shown. When it is missing or fails, say so: never an empty page.
  * The page with the Stop button is gone then, so a robot in use or asked for (`wanted`) gets a Stop here.
  */
 function showFailure(error: unknown, wanted = '') {
   if (!content) return;
   console.error(error);
+  clearActivePage();
   content.innerHTML = `<section class="content-section"><h2>This page did not load completely</h2>
     <p class="lead">A part of the site could not be loaded. Please check your connection and load the page again.</p>
     <p><button type="button" class="btn-primary" id="reloadBtn">Load again</button></p>
@@ -87,106 +117,116 @@ function showFailure(error: unknown, wanted = '') {
   content.querySelector('#failureDetail')!.textContent = error instanceof Error ? error.message : String(error);
 }
 
-function showPage(raw: string) {
-  try {
-    buildPage(raw);
-  } catch (error) {
-    showFailure(error, raw);
-  }
+function showLoadingShell(page: string) {
+  if (!content) return;
+  clearActivePage();
+  const title = PAGE_TITLES[page] || 'Luke';
+  content.innerHTML = `<section class="content-section"><h2>${title}</h2><p class="lead">Loading…</p></section>`;
+  setActiveButton(page);
+  content.scrollTop = 0;
+  window.scrollTo(0, 0);
 }
 
-function buildPage(raw: string) {
+function afterPaint(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function mountBuiltPage(page: string, build: PageFactory, fragment: string) {
   if (!content) return;
-  const page = resolvePage(raw);
-  if (!page) return;
-  currentPage = page;
-  if (activeCleanup) {
-    try {
-      activeCleanup();
-    } catch {
-      /* ignore */
-    }
-    activeCleanup = null;
-  }
+  clearActivePage();
   content.innerHTML = '';
-  const el = pageMap[page]();
+  const el = build();
   content.appendChild(el);
   activeCleanup = (el as any)._cleanup ?? null;
   setActiveButton(page);
   content.scrollTop = 0;
   window.scrollTo(0, 0);
 
-  const fragment = location.hash.replace('#', '').toLowerCase();
-  if (!isAssemblyAnchor(fragment) && fragment !== page) {
+  if (!isAssemblyAnchorRoute(fragment) && fragment !== page) {
     history.replaceState(null, '', `#${page}`);
   }
-  if (page === 'assembly' && isAssemblyAnchor(fragment)) {
-    requestAnimationFrame(() => showLukeSection(fragment));
+  if (page === 'assembly' && isAssemblyAnchorRoute(fragment)) {
+    requestAnimationFrame(() => {
+      void import('./assembly/lukeChat').then((m) => m.showLukeSection(fragment));
+    });
+  }
+}
+
+function showPage(raw: string) {
+  if (!content) return;
+  const page = resolvePage(raw);
+  if (!page) return;
+  const token = ++navToken;
+  currentPage = page;
+  const fragment = location.hash.replace('#', '').toLowerCase();
+
+  if (!wasmPages.has(page)) {
+    void pageMap[page]().then((factory) => {
+      if (token === navToken) mountBuiltPage(page, factory, fragment);
+    }, (error) => {
+      if (token === navToken) showFailure(error, raw);
+    });
+    if (page === 'overview') mountBuiltPage('overview', Overview, fragment);
+    else if (page === 'modules') mountBuiltPage('modules', Modules, fragment);
+    return;
+  }
+
+  void loadWasmPage(page, raw, fragment, token);
+}
+
+async function loadWasmPage(page: string, raw: string, fragment: string, token: number) {
+  try {
+    if (wasmError !== null) {
+      showFailure(wasmError, raw);
+      return;
+    }
+    if (!wasmReady) {
+      showLoadingShell(page);
+      await afterPaint();
+      if (token !== navToken) return;
+    }
+
+    const needsCatalog = catalogPages.has(page);
+    const [{ initStrict, isStrictReady }, catalogMod, factory] = await Promise.all([
+      import('./strictBridge'),
+      needsCatalog ? import('./catalog') : Promise.resolve(null),
+      pageMap[page](),
+    ]);
+    await Promise.all([catalogMod ? catalogMod.loadCatalog().catch(() => {}) : Promise.resolve(), initStrict()]);
+    wasmReady = isStrictReady();
+    if (token !== navToken) return;
+    mountBuiltPage(page, factory, fragment);
+  } catch (error) {
+    wasmError = error;
+    if (token === navToken) showFailure(error, raw);
   }
 }
 
 menuButtons.forEach((btnId) => {
   document.getElementById(btnId)?.addEventListener('click', () => {
     const page = btnId.replace('Btn', '').toLowerCase();
-    void initStrict().then(() => showPage(page), (error) => showFailure(error, page));
+    void showPage(page);
   });
 });
 
-/** Without the WASM the overview, which then shows the failure. */
 function initialPage(): string {
   const hash = location.hash.replace('#', '').toLowerCase();
-  try {
-    return resolvePage(hash) || 'overview';
-  } catch {
-    return 'overview';
-  }
+  return resolvePage(hash) || 'overview';
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  // A menu tap before the catalog arrives already showed a page: rendering again would remount it
-  // (Assembly would open a second Luke session).
-  let shown = false;
-  menuButtons.forEach((id) => document.getElementById(id)?.addEventListener('click', () => (shown = true)));
-  void Promise.all([loadCatalog(), initStrict()]).catch(() => {}).finally(() => {
-    if (!shown) showPage(initialPage());
-  });
+  void showPage(initialPage());
 });
 
 window.addEventListener('hashchange', () => {
   const raw = location.hash.replace('#', '').toLowerCase();
-  try {
-    const page = resolvePage(raw);
-    if (!page) return;
-    if (page === currentPage) {
-      if (isAssemblyAnchor(raw)) showLukeSection(raw);
-      return;
+  const page = resolvePage(raw);
+  if (!page) return;
+  if (page === currentPage) {
+    if (isAssemblyAnchorRoute(raw)) {
+      void import('./assembly/lukeChat').then((m) => m.showLukeSection(raw));
     }
-  } catch (error) {
-    showFailure(error, raw);
     return;
   }
-  showPage(raw);
+  void showPage(raw);
 });
-
-// Live-reload page HTML/TS while on `npm run dev` (not `vite preview`, which only serves dist/)
-if (import.meta.hot) {
-  const hmrPages = [
-    { path: './pages/Overview', key: 'overview' },
-    { path: './pages/Assembly', key: 'assembly' },
-    { path: './pages/Control', key: 'connect' },
-    { path: './pages/Shop', key: 'shop' },
-    { path: './pages/Voice', key: 'voice' },
-    { path: './pages/Camera', key: 'camera' },
-    { path: './pages/Modules', key: 'modules' },
-  ] as const;
-
-  import.meta.hot.accept(
-    hmrPages.map((p) => p.path),
-    (mods) => {
-      mods?.forEach((mod, i) => {
-        if (mod?.default) pageMap[hmrPages[i].key] = mod.default;
-      });
-      showPage(currentPage);
-    },
-  );
-}
