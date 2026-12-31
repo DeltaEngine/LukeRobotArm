@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { clientIp, handleLukeSession, handleLukeRequest, readJsonBody, visitorKey } from '../server/luke-chat.mjs';
+import { handleCatalogRequest } from '../server/prices.mjs';
+import { connections, mongo, startMongo, stopMongo } from './mongo-stand-in.mjs';
 
 // 1. Spoofed X-Forwarded-For cannot bypass IP limit; trust only local IIS and take the entry IIS wrote.
 assert.equal(
@@ -87,7 +89,8 @@ const proc = spawn(process.execPath, [resolve(import.meta.dirname, '../server/lu
 try {
   await new Promise((ok, fail) => {
     let out = '';
-    const t = setTimeout(() => fail(new Error(`luke-chat.mjs timed out: ${out}`)), 5000);
+    // Starting a program takes seconds on a busy computer, that is not what is checked here.
+    const t = setTimeout(() => fail(new Error(`luke-chat.mjs timed out: ${out}`)), 30_000);
     proc.stdout.on('data', (d) => {
       out += d.toString('utf8');
       if (out.includes(`127.0.0.1:${testPort}`)) {
@@ -147,5 +150,51 @@ try {
 const ps1 = readFileSync(resolve(import.meta.dirname, '../server/iis-luke-proxy.ps1'), 'utf8');
 assert.ok(!/errorMode['"],\s*['"]Detailed['"]/.test(ps1), 'iis-luke-proxy.ps1 must not set errorMode=Detailed');
 assert.ok(/errorMode['"],\s*['"](DetailedLocalOnly|Custom)['"]/.test(ps1), 'iis-luke-proxy.ps1 must restrict detailed errors');
+
+// 5. The database hangs, comes back, hangs again and is gone: who asks for prices waits once for 2 seconds at most, and
+// after that nobody waits for half a minute (this clock goes ahead instead). The last prices stay, the seed is 249.
+process.env.LUKE_MONGO_URL = await startMongo();
+const clock = performance.now.bind(performance);
+let ahead = 0;
+performance.now = () => clock() + ahead;
+const consoleError = console.error;
+const said = [];
+console.error = (...words) => { said.push(words.join(' ')); };
+async function prices(expected, least, most, name) {
+  const begun = clock();
+  const { json } = await handleCatalogRequest({ method: 'GET' });
+  const ms = clock() - begun;
+  assert.equal(`${json.source} ${json.catalog.prices.models.mini}`, expected, name);
+  assert.ok(ms >= least && ms < most, `${name}: the answer came after ${ms.toFixed(0)} ms`);
+}
+const many = (count, ...expected) => Promise.all(Array.from({ length: count }, () => prices(...expected)));
+try {
+  mongo.hangs = true;
+  await many(60, 'seed 249', 1900, 3000, 'hangs from the start');
+  await many(60, 'seed 249', 0, 200, 'the next ones do not wait');
+  assert.deepEqual(said, ['[catalog] no answer within 2000 ms'], 'one look for all 120');
+  mongo.hangs = false;
+  await prices('seed 249', 0, 200, 'it is back, the next look is not due yet');
+  ahead += 30_000;
+  await many(60, 'mongo 299', 0, 1500, 'the next look finds the prices');
+  assert.equal(mongo.finds, 1, 'one look for all 60');
+  mongo.hangs = true;
+  mongo.mini = 301;
+  ahead += 30_000;
+  await many(60, 'mongo 299', 1900, 3000, 'hangs later: the last prices');
+  await many(60, 'mongo 299', 0, 200, 'and then at once');
+  await new Promise((done) => setTimeout(done, 200));
+  assert.equal(connections(), 0, 'no connection to a hanging database is left');
+  mongo.hangs = false;
+  ahead += 30_000;
+  await prices('mongo 301', 0, 1500, 'a new price after half a minute');
+  stopMongo();
+  ahead += 30_000;
+  await many(60, 'mongo 301', 0, 2500, 'the database is gone: the last prices');
+  await many(60, 'mongo 301', 0, 200, 'and nobody waits for it again');
+} finally {
+  performance.now = clock;
+  console.error = consoleError;
+}
 
 console.log('luke-chat hardening check ok');

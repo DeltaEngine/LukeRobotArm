@@ -4,6 +4,8 @@
  * Collections: prices (_id shop), control (_id joints).
  * No URL, or Mongo down: seed in price-math.mjs. First successful connect inserts
  * the seed only when the doc is missing; later edits in Mongo win over the file.
+ * A database that is slow, hangs or is gone holds up nobody for more than LOOK_MS, and after that nobody for 30s: the
+ * last prices (or the seed) are answered until the next look.
  * Ceiling: 30s in-process cache. Upgrade: drop it when there is an admin write route.
  */
 import { MongoClient } from 'mongodb';
@@ -13,9 +15,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SEED, normalizeJoints, normalizePrices, selfCheck } from './price-math.mjs';
 
 const TTL_MS = 30_000;
+const LOOK_MS = 2_000;
 let client;
 let cached = null;
-let cachedAt = 0;
+let lookedAt = -Infinity;
+let looking = null;
 
 function loadDotEnv() {
   const files = [
@@ -71,19 +75,25 @@ async function mongoCatalog() {
   return { prices, control: { joints } };
 }
 
-export async function readCatalog() {
-  if (cached && Date.now() - cachedAt < TTL_MS) return { catalog: cached, source: 'mongo' };
+// The driver has no limit for a database that greets and then says nothing.
+async function look() {
+  let timer;
+  const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(`no answer within ${LOOK_MS} ms`)), LOOK_MS); });
   try {
-    const catalog = await mongoCatalog();
-    if (!catalog) return { catalog: SEED, source: 'seed' };
-    cached = catalog;
-    cachedAt = Date.now();
-    return { catalog, source: 'mongo' };
+    cached = (await Promise.race([mongoCatalog(), late])) ?? cached;
   } catch (err) {
     console.error('[catalog]', err instanceof Error ? err.message : err);
-    if (cached) return { catalog: cached, source: 'mongo' };
-    return { catalog: SEED, source: 'seed' };
+    client?.close().catch(() => {});
+    client = undefined;
   }
+  clearTimeout(timer);
+  lookedAt = performance.now();
+  looking = null;
+}
+
+export async function readCatalog() {
+  if (performance.now() - lookedAt >= TTL_MS) await (looking ??= look());
+  return cached ? { catalog: cached, source: 'mongo' } : { catalog: SEED, source: 'seed' };
 }
 
 export function isCatalogApi(url) {
