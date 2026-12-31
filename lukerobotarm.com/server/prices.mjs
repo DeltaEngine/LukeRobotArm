@@ -7,7 +7,7 @@
  * Ceiling: 30s in-process cache. Upgrade: drop it when there is an admin write route.
  */
 import { MongoClient } from 'mongodb';
-import { readFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SEED, normalizeJoints, normalizePrices, selfCheck } from './price-math.mjs';
@@ -110,6 +110,17 @@ if (direct && process.argv.includes('--catalog-json')) {
   loadDotEnv();
   const out = await readCatalog();
   process.stdout.write(`${JSON.stringify(out)}\n`);
+  if (client) await client.close();
+  process.exit(0);
+}
+
+// For LukeChat.exe, which does not wait for this program: the file is there whole or not at all, and then it is done.
+if (direct && process.argv.includes('--catalog-file')) {
+  loadDotEnv();
+  const file = process.argv[process.argv.indexOf('--catalog-file') + 1];
+  const out = await readCatalog();
+  writeFileSync(`${file}.part`, JSON.stringify(out));
+  renameSync(`${file}.part`, file);
   if (client) await client.close();
   process.exit(0);
 }

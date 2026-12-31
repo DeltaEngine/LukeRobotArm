@@ -72,16 +72,24 @@ Answer(callers Callers, now Number) LukeChat slow
 			current = current.Reply(value)
 	current
 PollPendings LukeChat slow
-	if pendings.Length is 0
+	if catalogs.look is 0 and pendings.Length is 0
 		return value
+	polled = AnswerWaiters(catalogs.Poll(Time.Now))
 	mutable remaining = List(TokenPending)
-	mutable next = LukeChat(logger, config, store, setupHelper, catalogs, List(TokenPending))
+	mutable next = LukeChat(logger, config, store, setupHelper, polled, List(TokenPending))
 	for pendings
 		stepped = value.Step(config)
 		if stepped.Done
 			next = next.CompletePending(stepped)
 		remaining = stepped.Done then remaining else remaining + stepped
 	LukeChat(logger, config, next.store, setupHelper, next.catalogs, remaining)
+AnswerWaiters(polled CatalogStore) CatalogStore slow
+	if polled.waiters.Length is 0 or polled.IsHolding
+		return polled
+	for polled.waiters
+		value.caller.Finish(ChatCors.FormatReply(HttpOk, polled.Body, true, value.origin))
+		logger.Log(LogLine(GetMethod, value.path, HttpOk))
+	polled.Release
 CompletePending(done TokenPending) LukeChat slow
 	token = SessionToken(config).Token(done.Response)
 	if token is not ""
@@ -104,7 +112,7 @@ Reply(caller Caller) LukeChat slow
 		logger.Log("Request failed: " + Short(outcome.Name))
 		caller.Finish(ChatCors.FormatReply(HttpBad, JsonWriter.Object.With(ErrorKey, "Bad request").text, false, ""))
 		return value
-	if outcome.pending.IsActive
+	if outcome.pending.IsActive or outcome.isHeld
 		return outcome.nextState
 	req = ChatHttp.Parse(caller.Request)
 	caller.Finish(ChatCors.FormatReply(outcome.status, outcome.body, outcome.noStore, outcome.origin))
@@ -124,19 +132,22 @@ Outcome(caller Caller) ChatOutcome slow
 		return HandleCaller(caller)
 	ChatOutcome(value, HttpTimeout, JsonWriter.Object.With(ErrorKey, "Request timeout").text)
 HandleCaller(caller Caller) ChatOutcome slow
+	Initial("hi").HandleCaller(Caller(0, 0, "OPTIONS /api/luke-session HTTP/1.1\r\n\r\n".Bytes)).status is HttpNoContent
 	req = ChatHttp.Parse(caller.Request)
 	allowed = ChatCors.AllowedOrigin(req.Header(OriginKey), config.IsDebug)
 	if req.Header(OriginKey) is not "" and allowed is ""
 		return ChatOutcome(value, HttpForbidden, JsonWriter.Object.With(ErrorKey, DisallowedOriginMsg).text)
 	if req.Method is OptionsMethod
 		return ChatOutcome(value, HttpNoContent, "", false, allowed)
-	ChatHttp.IsCatalogApi(req.Path) then ServeCatalog(req, allowed) else HandleLukeRoute(caller, req, allowed)
-ServeCatalog(req ChatHttp, allowed Text) ChatOutcome slow
+	ChatHttp.IsCatalogApi(req.Path) then ServeCatalog(caller, req, allowed) else HandleLukeRoute(caller, req, allowed)
+ServeCatalog(caller Caller, req ChatHttp, allowed Text) ChatOutcome slow
 	if req.Method is not GetMethod
 		errJson = JsonWriter.Object.With(ErrorKey, "GET only").text
 		return ChatOutcome(value, HttpMethodNotAllowed, errJson, false, allowed)
-	nextCat = catalogs.Refresh(config)
-	ChatOutcome(LukeChat(logger, config, store, setupHelper, nextCat, pendings), HttpOk, nextCat.Body, true, allowed)
+	nextCat = catalogs.Ask(config, CatalogWaiter(caller, allowed, req.Path))
+	next = LukeChat(logger, config, store, setupHelper, nextCat, pendings)
+	isHeld = nextCat.waiters.Length > catalogs.waiters.Length
+	ChatOutcome(next, HttpOk, nextCat.Body, true, allowed, TokenPending.None, isHeld)
 HandleLukeRoute(caller Caller, req ChatHttp, allowed Text) ChatOutcome slow
 	if req.Method is GetMethod and ChatHttp.IsLukeApi(req.Path)
 		health = setupHelper.HealthWriter(config.ApiKey is not "", config.IsDebug, config.IsVoiceOn).text
@@ -173,13 +184,3 @@ StartAsyncMint(caller Caller, req ChatHttp, fields Json, nextStore SessionLimits
 	body = SessionToken(config).LockedBody(sessionMs, setup)
 	pending = TokenPending(caller, Json(taken.With(PathKey, req.Path).text), nextStore, setup, body).StartFirst(config)
 	ChatOutcome(WithPending(pending, nextStore), HttpOk, "", false, allowed, pending)
-HandleHttp(raw Text) ChatOutcome slow
-	Initial("hi").HandleHttp("OPTIONS /api/luke-session HTTP/1.1\r\n\r\n").status is HttpNoContent
-	Initial("hi").HandleHttp("GET /api/catalog HTTP/1.1\r\n\r\n").status is HttpOk
-	req = ChatHttp.Parse(raw)
-	allowed = ChatCors.AllowedOrigin(req.Header(OriginKey), config.IsDebug)
-	if req.Header(OriginKey) is not "" and allowed is ""
-		return ChatOutcome(value, HttpForbidden, JsonWriter.Object.With(ErrorKey, DisallowedOriginMsg).text)
-	if req.Method is OptionsMethod
-		return ChatOutcome(value, HttpNoContent, "", false, allowed)
-	ChatHttp.IsCatalogApi(req.Path) then ServeCatalog(req, allowed) else HandleLukeRoute(Caller(0, 0), req, allowed)

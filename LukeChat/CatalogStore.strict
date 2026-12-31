@@ -1,31 +1,86 @@
 has cachedJson = ""
 has cachedAt = 0
+has look = 0
+has lookSince = 0
+has waiters = List(CatalogWaiter)
+has isFailing = false
 constant CacheTtlSeconds = 30
 constant ToolTimeoutSeconds = 5
 constant SourceKey = "source"
 constant CatalogKey = "catalog"
 constant SeedText = "seed"
+constant FileStart = "/luke-prices."
+constant PartEnd = ".part"
 constant Empty = CatalogStore("", 0)
 constant Sample = "{\"catalog\":{\"prices\":{}},\"source\":\"mongo\"}"
+constant Seeded = "{\"catalog\":{\"prices\":{}},\"source\":\"seed\"}"
+constant Looking = CatalogStore(Sample, 1, 7, 100)
+constant Held = Looking.Hold(CatalogWaiter.None)
 SeedBody Text
 	Json(CatalogStore.SeedBody)(SourceKey) to Text is SeedText
 	CatalogStore.SeedBody.StartsWith("{\"catalog\":{")
 	JsonWriter.Object.With(CatalogKey, Catalog.SeedCatalog).With(SourceKey, SeedText).text
-Refresh(config EnvConfig) CatalogStore slow
-	Empty.Refresh(EnvConfig.Empty).Body.IndexOf(SeedText) > 0
+IsFresh(now Number) Boolean
+	CatalogStore(Sample, 1).IsFresh(30.9) and CatalogStore(Sample, 1).IsFresh(31) is false
+	Empty.IsFresh(0) is false
+	cachedJson is not "" and now - cachedAt < CacheTtlSeconds
+IsHolding Boolean
+	Looking.IsHolding and CatalogStore(Sample, 1).IsHolding is false
+	CatalogStore(Sample, 1, 7, 100, List(CatalogWaiter), true).IsHolding is false
+	look is not 0 and isFailing is false
+Ask(config EnvConfig, waiter CatalogWaiter) CatalogStore slow
+	Empty.Ask(EnvConfig.Empty, CatalogWaiter.None).Body.IndexOf(SeedText) > 0
+	now = Time.Now
 	if config.MongoUrl is ""
-		return CatalogStore(SeedBody, Time.Now)
-	if cachedJson is not "" and Time.Now - cachedAt < CacheTtlSeconds
+		return CatalogStore(SeedBody, now)
+	if IsFresh(now)
 		return value
-	result = Process.RunTool("node", "\"" + config.PricesScript + "\" --catalog-json", ToolTimeoutSeconds)
-	AfterTool(result.exitCode is 0 then result.Output.Trim else "", Time.Now)
-AfterTool(output Text, now Number) CatalogStore
-	Empty.AfterTool(Sample, 7).Body is Sample and Empty.AfterTool(Sample, 7).cachedAt is 7
-	Empty.AfterTool("", 7).Body is SeedBody and Empty.AfterTool("", 7).cachedAt is 7
-	CatalogStore(Sample, 1).AfterTool("not json", 9).Body is Sample
-	CatalogStore(Sample, 1).AfterTool("not json", 9).cachedAt is 9
+	started = look is 0 then Start(config, now) else value
+	started.IsHolding then started.Hold(waiter) else started
+Hold(waiter CatalogWaiter) CatalogStore
+	Held.waiters.Length is 1 and Held.look is 7 and Held.lookSince is 100
+	Held.Body is Sample and Held.cachedAt is 1 and Held.isFailing is false
+	Held.Hold(CatalogWaiter.None).waiters.Length is 2
+	CatalogStore(cachedJson, cachedAt, look, lookSince, waiters + waiter, isFailing)
+Release CatalogStore
+	Held.Release.waiters.Length is 0 and Held.Release.look is 7 and Held.Release.lookSince is 100
+	Held.Release.Body is Sample and Held.Release.cachedAt is 1 and Held.Release.isFailing is false
+	CatalogStore(cachedJson, cachedAt, look, lookSince, List(CatalogWaiter), isFailing)
+Place Text
+	Looking.Place.EndsWith(FileStart + Process.Id + ".100000.json")
+	CatalogStore(Sample, 1, 7, 1.5).Place.EndsWith(".1500.json")
+	folder = Process.Variable("TEMP")
+	(folder is "" then "/tmp" else folder) + FileStart + Process.Id + "." + (lookSince * 1000).Floor + ".json"
+Start(config EnvConfig, now Number) CatalogStore slow
+	asking = CatalogStore(cachedJson, cachedAt, 0, now, waiters, isFailing)
+	id = Process.Find("node").Launch("\"" + config.PricesScript + "\" --catalog-file \"" + asking.Place + "\"")
+	id is Error then AfterLook("", now) else CatalogStore(cachedJson, cachedAt, id, now, waiters, isFailing)
+Poll(now Number) CatalogStore slow
+	Empty.Poll(5).cachedAt is 0
+	if look is 0
+		return value
+	answer = File(Place)
+	if answer.Exists
+		output = answer.ReadText.Trim
+		ignore(answer.Delete)
+		return AfterLook(output, now)
+	now - lookSince < ToolTimeoutSeconds then value else GiveUp(now)
+GiveUp(now Number) CatalogStore slow
+	ignore(Process.Stop(look))
+	ignore(File(Place + PartEnd).Delete)
+	AfterLook("", now)
+AfterLook(output Text, now Number) CatalogStore
+	Empty.AfterLook(Sample, 7).Body is Sample and Empty.AfterLook(Sample, 7).cachedAt is 7
+	Empty.AfterLook("", 7).Body is SeedBody and Empty.AfterLook("", 7).cachedAt is 7
+	CatalogStore(Sample, 1).AfterLook("not json", 9).Body is Sample
+	CatalogStore(Sample, 1).AfterLook("not json", 9).cachedAt is 9
+	Held.AfterLook(Sample, 9).look is 0 and Held.AfterLook(Sample, 9).lookSince is 0
+	Held.AfterLook(Sample, 9).waiters.Length is 1
+	Held.AfterLook(Sample, 9).isFailing is false and Held.AfterLook("", 9).isFailing
+	Held.AfterLook(Seeded, 9).isFailing and Held.AfterLook(Seeded, 9).Body is Seeded
 	parsed = ExtractValid(output)
-	CatalogStore(parsed is "" then Body else parsed, now)
+	isFromDatabase = parsed is not "" and Json(parsed)(SourceKey) to Text is not SeedText
+	CatalogStore(parsed is "" then Body else parsed, now, 0, 0, waiters, isFromDatabase is false)
 ExtractValid(raw Text) Text
 	Empty.ExtractValid("{\"catalog\":{\"prices\":{}},\"source\":\"mongo\"}").IndexOf("mongo") > 0
 	Empty.ExtractValid("not json") is ""

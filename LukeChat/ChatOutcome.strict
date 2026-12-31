@@ -4,4 +4,5 @@ has body Text
 has noStore = false
 has origin = ""
 has pending TokenPending = TokenPending.None
+has isHeld = false
 constant EmptyPending = TokenPending.None

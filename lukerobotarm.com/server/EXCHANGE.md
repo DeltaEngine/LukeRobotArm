@@ -95,5 +95,6 @@ second rule, it only writes the error mode `DetailedLocalOnly` for the site.
 3. The lines of part 1. The second answer must be `403`.
 
 Way back: put the old action back into the task and run the lines again.
-Known limit: while it asks the database for prices (at most every 30 seconds, up to 5 seconds when the database
-hangs) every other request waits.
+It does not wait for the database: `prices.mjs --catalog-file` runs beside it, at most every 30 seconds and for
+at most 5 seconds. Only who asks for prices waits for that answer. After a look that gave nothing nobody waits
+again, the last prices (or those of the file) are answered at once while the next looks run.

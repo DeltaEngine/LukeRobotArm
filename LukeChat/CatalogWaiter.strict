@@ -1,0 +1,4 @@
+has caller Caller
+has origin Text
+has path Text
+constant None = CatalogWaiter(Caller(0, 0), "", "")
