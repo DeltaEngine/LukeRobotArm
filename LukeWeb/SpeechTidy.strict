@@ -19,11 +19,12 @@ constant SupMax = 255
 constant CommaDots = ".,!?;:"
 constant PunctRight = ".,!?;:)'\""
 IsDigit(ch Character) Boolean
-	SpeechTidy.IsDigit("5")
-	SpeechTidy.IsDigit("a") is false
+	SpeechTidy.IsDigit("0") and SpeechTidy.IsDigit("9")
+	SpeechTidy.IsDigit("/") is false and SpeechTidy.IsDigit(":") is false
 	ch.number >= ZeroAscii and ch.number <= NineAscii
 IsWordChar(ch Character) Boolean
-	SpeechTidy.IsWordChar("_")
+	SpeechTidy.IsWordChar("_") and SpeechTidy.IsWordChar("0") and SpeechTidy.IsWordChar("A") and SpeechTidy.IsWordChar("z")
+	SpeechTidy.IsWordChar("-") is false and SpeechTidy.IsWordChar(Character(123)) is false
 	code = ch.number
 	IsDigit(ch) or ch is "_" or code >= UpperA and code <= UpperZ or code >= LowerA and code <= LowerZ
 TidySpeech Text
@@ -45,6 +46,9 @@ StripJavaString(raw Text) Text
 	out
 MatchJavaString(raw Text, start Number) Number
 	SpeechTidy("").MatchJavaString("java.lang.String@a1!", 0) is 19
+	SpeechTidy("").MatchJavaString("JAVA . LANG . STRING@9 ", 0) is 22
+	SpeechTidy("").MatchJavaString("java.lang.string@", 0) is 0
+	SpeechTidy("").MatchJavaString("java.lanX.String@a", 0) is 0 and SpeechTidy("").MatchJavaString("xjava", 1) is 1
 	if start + 4 > raw.Length or raw.Substring(start, 4).Lower is not "java"
 		return start
 	afterDot = SkipWsAndChar(raw, start + 4, ".")
@@ -56,7 +60,8 @@ MatchJavaString(raw Text, start Number) Number
 	hexEnd = SkipHex(raw, afterLang + 7)
 	hexEnd > afterLang + 7 then hexEnd else start
 SkipWsAndChar(raw Text, start Number, target Character) Number
-	SpeechTidy("").SkipWsAndChar("  . x", 0, ".") is 4
+	SpeechTidy("").SkipWsAndChar("  . x", 0, ".") is 4 and SpeechTidy("").SkipWsAndChar("  ", 0, ".") is Number.NotFound
+	SpeechTidy("").SkipWsAndChar("x", 0, ".") is Number.NotFound
 	pos = SkipSpace(raw, start)
 	pos >= raw.Length or raw.characters(pos) is not target then Number.NotFound else SkipSpace(raw, pos + 1)
 SkipSpace(raw Text, start Number) Number
@@ -66,7 +71,10 @@ SkipSpace(raw Text, start Number) Number
 		pos = pos + 1
 	pos
 IsSpaceChar(ch Character) Boolean
-	SpeechTidy("").IsSpaceChar(" ")
+	SpeechTidy("").IsSpaceChar(" ") and SpeechTidy("").IsSpaceChar("\t")
+	SpeechTidy("").IsSpaceChar("\n") and SpeechTidy("").IsSpaceChar("\r")
+	SpeechTidy("").IsSpaceChar(Character(VerticalTab)) and SpeechTidy("").IsSpaceChar(Character(FormFeedCode))
+	SpeechTidy("").IsSpaceChar(Character(NbspCode)) and SpeechTidy("").IsSpaceChar("a") is false
 	code = ch.number
 	ch is " " or ch is "\t" or ch is "\n" or ch is "\r" or code is VerticalTab or code is FormFeedCode or code is NbspCode
 StripBareString(raw Text) Text
@@ -82,7 +90,8 @@ StripBareString(raw Text) Text
 			idx = idx + 1
 	out
 MatchBareString(raw Text, start Number) Number
-	SpeechTidy("").MatchBareString("String@ff ", 0) is 9
+	SpeechTidy("").MatchBareString("String@ff ", 0) is 9 and SpeechTidy("").MatchBareString("String@ ", 0) is 0
+	SpeechTidy("").MatchBareString("aString@ff", 1) is 1 and SpeechTidy("").MatchBareString("String@ff_", 0) is 0
 	if start > 0 and IsWordChar(raw.characters(start - 1))
 		return start
 	if start + 7 > raw.Length or raw.Substring(start, 7) is not "String@"
@@ -97,7 +106,8 @@ SkipHex(raw Text, start Number) Number
 		pos = pos + 1
 	pos
 IsHexChar(ch Character) Boolean
-	SpeechTidy("").IsHexChar("F")
+	SpeechTidy("").IsHexChar("F") and SpeechTidy("").IsHexChar("a") and SpeechTidy("").IsHexChar("0")
+	SpeechTidy("").IsHexChar("G") is false and SpeechTidy("").IsHexChar("g") is false
 	code = ch.number
 	IsDigit(ch) or code >= UpperA and code <= UpperF or code >= LowerA and code <= LowerF
 SpaceAfterPunct(raw Text) Text
@@ -110,11 +120,15 @@ SpaceAfterPunct(raw Text) Text
 			out = out + " "
 	out
 IsLatinLetter(ch Character) Boolean
-	SpeechTidy("").IsLatinLetter(Character(SupMin))
+	SpeechTidy("").IsLatinLetter(Character(SupMin)) and SpeechTidy("").IsLatinLetter("A")
+	SpeechTidy("").IsLatinLetter("z")
+	SpeechTidy("").IsLatinLetter("0") is false and SpeechTidy("").IsLatinLetter(Character(123)) is false
 	code = ch.number
 	code >= UpperA and code <= UpperZ or code >= LowerA and code <= LowerZ or IsLatinSup(code)
 IsLatinSup(code Number) Boolean
-	SpeechTidy("").IsLatinSup(223)
+	SpeechTidy("").IsLatinSup(SupMin) and SpeechTidy("").IsLatinSup(SupDia) and SpeechTidy("").IsLatinSup(SupMax)
+	SpeechTidy("").IsLatinSup(191) is false and SpeechTidy("").IsLatinSup(215) is false
+	SpeechTidy("").IsLatinSup(247) is false and SpeechTidy("").IsLatinSup(256) is false
 	code >= SupMin and code <= SupMult or code >= SupDia and code <= SupDiv or code >= SupO and code <= SupMax
 DropSpaceBeforePunct(raw Text) Text
 	SpeechTidy("").DropSpaceBeforePunct("hi , you") is "hi, you"
@@ -138,8 +152,9 @@ CollapseSpaces(raw Text) Text
 		pos = next - pos >= 2 then next else pos + 1
 	out
 JoinTranscript(chunk Text) Text
-	SpeechTidy("Hello").JoinTranscript("world") is "Hello world"
-	SpeechTidy("Hello").JoinTranscript("!") is "Hello!"
+	SpeechTidy("Hello").JoinTranscript("world") is "Hello world" and SpeechTidy("Hello").JoinTranscript("!") is "Hello!"
+	SpeechTidy("Hello").JoinTranscript("") is "Hello" and SpeechTidy("").JoinTranscript(" hi ") is "hi"
+	SpeechTidy("Hi").JoinTranscript("Hi all") is "Hi all" and SpeechTidy("Hi all").JoinTranscript("all") is "Hi all"
 	if chunk is ""
 		return text
 	if text is "" or chunk.StartsWith(text)

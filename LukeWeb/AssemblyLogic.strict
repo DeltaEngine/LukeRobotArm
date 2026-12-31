@@ -27,11 +27,16 @@ constant ResponseKey = "response"
 constant GreetPrefix = "Greet me now with the localized equivalent of: Hi, I am Luke, I can guide you "
 constant GreetMid = "through the assembly of the robot arm. Do not scroll or change the picture. "
 constant GreetingNudge = GreetPrefix + GreetMid + "Stay at the top. Do not name parts or steps yet."
+constant ShowToolJson = Json("{\"functionCalls\":[{\"name\":\"show_section\",\"args\":{\"section\":\"2\"}}]}")
+constant OtherToolJson = Json("{\"functionCalls\":[{\"name\":\"o\",\"args\":{\"section\":\"2\"}}]}")
 SectionId Text
-	AssemblyLogic(OverviewKey).SectionId is OverviewId
-	AssemblyLogic("#poweron").SectionId is PowerStep
-	AssemblyLogic("17").SectionId is WifiStep
-	AssemblyLogic("step-05").SectionId is "luke-step-5"
+	AssemblyLogic(OverviewKey).SectionId is OverviewId and AssemblyLogic("luke-step-14").SectionId is WifiStep
+	AssemblyLogic("#poweron").SectionId is PowerStep and AssemblyLogic("17").SectionId is WifiStep
+	AssemblyLogic("16").SectionId is PowerStep and AssemblyLogic("step-05").SectionId is "luke-step-5"
+	AssemblyLogic("99").SectionId is OverviewId and AssemblyLogic("00").SectionId is OverviewId
+	AssemblyLogic(OverviewId).SectionId is OverviewId and AssemblyLogic("poweron").SectionId is PowerStep
+	AssemblyLogic("#wifi").SectionId is WifiStep and AssemblyLogic("wi-fi").SectionId is WifiStep
+	AssemblyLogic("power-on").SectionId is PowerStep and AssemblyLogic("connect").SectionId is WifiStep
 	clean = text.Trim.Lower
 	trimmed = clean.StartsWith(HashPrefix) then clean.Substring(1) else clean
 	if trimmed is OverviewKey or trimmed is "0" or trimmed is "00" or trimmed is OverviewId
@@ -44,8 +49,9 @@ SectionId Text
 	stepText = num >= 1 and num <= LastStep then StepPrefix + num else OverviewId
 	num is FormerPowerNumber then PowerStep else (num is FormerWifiNumber then WifiStep else stepText)
 FirstTwoDigits(clean Text) Number
-	AssemblyLogic("").FirstTwoDigits("step-12") is 12
-	AssemblyLogic("").FirstTwoDigits("foo99") is 99
+	AssemblyLogic("").FirstTwoDigits("step-12") is 12 and AssemblyLogic("").FirstTwoDigits("foo99") is 99
+	AssemblyLogic("").FirstTwoDigits("a1b") is 1 and AssemblyLogic("").FirstTwoDigits("abc") is 0
+	AssemblyLogic("").FirstTwoDigits("a12b3") is 12 and AssemblyLogic("").FirstTwoDigits("1a2") is 1
 	mutable total = 0
 	mutable digits = 0
 	for clean.characters
@@ -56,9 +62,10 @@ FirstTwoDigits(clean Text) Number
 			return total
 	total
 IsAnchor Boolean
-	AssemblyLogic("#poweron").IsAnchor
-	AssemblyLogic("step-14").IsAnchor
-	AssemblyLogic("15").IsAnchor is false
+	AssemblyLogic("#poweron").IsAnchor and AssemblyLogic("wifi").IsAnchor and AssemblyLogic(OverviewId).IsAnchor
+	AssemblyLogic("step-14").IsAnchor and AssemblyLogic("luke-step-05").IsAnchor and AssemblyLogic("15").IsAnchor is false
+	AssemblyLogic("luke-step-").IsAnchor is false and AssemblyLogic("0").IsAnchor is false
+	AssemblyLogic(OverviewKey).IsAnchor
 	clean = text.Lower
 	id = clean.StartsWith(HashPrefix) then clean.Substring(1) else clean
 	if id is PowerOnKey or id is WifiKey or id is OverviewId or id is OverviewKey
@@ -76,51 +83,65 @@ IsOneOrTwoDigits(part Text) Boolean
 			return false
 	true
 IsAnchorStepDigits(part Text) Boolean
-	AssemblyLogic("").IsAnchorStepDigits("14")
-	AssemblyLogic("").IsAnchorStepDigits("05") is false
+	AssemblyLogic("").IsAnchorStepDigits("14") and AssemblyLogic("").IsAnchorStepDigits("1")
+	AssemblyLogic("").IsAnchorStepDigits("05") is false and AssemblyLogic("").IsAnchorStepDigits("15") is false
+	AssemblyLogic("").IsAnchorStepDigits("") is false
 	if part.StartsWith("0") or IsOneOrTwoDigits(part) is false
 		return false
 	num = FirstTwoDigits(part)
 	num >= 1 and num <= LastStep
 CloseNote(code Number) Text
+	AssemblyLogic("ok").CloseNote(CodeNormal) is "" and AssemblyLogic("ok").CloseNote(CodeGoingAway) is ""
 	AssemblyLogic("ok").CloseNote(CodeIdle) is ""
-	AssemblyLogic("err").CloseNote(4000) is "Voice service disconnected (4000): err"
-	AssemblyLogic("").CloseNote(CodeAbnormal).IndexOf("blocked") > 0
+	AssemblyLogic("  err  ").CloseNote(4000) is "Voice service disconnected (4000): err"
+	AssemblyLogic("").CloseNote(CodeAbnormal) is AssemblyLogic("").CloseFallback(CodeAbnormal)
 	if code is CodeNormal or code is CodeGoingAway or code is CodeIdle
 		return ""
 	why = text.Trim
 	why is not "" then DisconnectPrefix + " (" + code + "): " + why else CloseFallback(code)
 CloseFallback(code Number) Text
+	AssemblyLogic("").CloseFallback(CodeAbnormal).StartsWith(DisconnectPrefix + " " + EmDash)
+	AssemblyLogic("").CloseFallback(CodeAbnormal).EndsWith("blocked the socket, or the session was rejected.")
 	AssemblyLogic("").CloseFallback(CodePolicy) is "Voice service disconnected: session rejected."
+	AssemblyLogic("").CloseFallback(CodeServerError) is "Voice service disconnected: server error."
+	AssemblyLogic("").CloseFallback(4005) is "Voice service disconnected (WebSocket 4005)."
 	if code is CodeAbnormal
 		return DisconnectPrefix + " " + EmDash + " the browser blocked the socket, or the session was rejected."
 	if code is CodePolicy
 		return DisconnectPrefix + ": session rejected."
 	code is CodeServerError then DisconnectPrefix + ": server error." else DisconnectPrefix + " (WebSocket " + code + ")."
 ClassifySpeech Text
-	Json(AssemblyLogic("  Start now").ClassifySpeech)("isStart").IsTrue
-	Json(AssemblyLogic("Greet me now").ClassifySpeech)("isHidden").IsTrue
+	AssemblyLogic("  Start now").ClassifySpeech is "{\"isStart\":true,\"isHidden\":false}"
+	AssemblyLogic("Greet me now").ClassifySpeech is "{\"isStart\":false,\"isHidden\":true}"
+	AssemblyLogic("").ClassifySpeech is "{\"isStart\":false,\"isHidden\":true}"
 	JsonWriter.Object.With("isStart", IsStartPhrase).With("isHidden", IsHiddenNudge).text
 IsStartPhrase Boolean
-	AssemblyLogic("let's go").IsStartPhrase
-	AssemblyLogic("starting").IsStartPhrase is false
+	AssemblyLogic("let's go").IsStartPhrase and AssemblyLogic("los!").IsStartPhrase
+	AssemblyLogic("starting").IsStartPhrase is false and AssemblyLogic("start").IsStartPhrase
 	lower = text.TrimStart.Lower
 	for ("start", "let's go", "lets go", "begin", "los")
 		if lower.StartsWith(value) and IsBoundaryAfter(lower, value.Length)
 			return true
 	false
 IsBoundaryAfter(lower Text, idx Number) Boolean
-	AssemblyLogic("").IsBoundaryAfter("los!", 3)
+	AssemblyLogic("").IsBoundaryAfter("los!", 3) and AssemblyLogic("").IsBoundaryAfter("los", 3)
+	AssemblyLogic("").IsBoundaryAfter("los_", 3) is false and AssemblyLogic("").IsBoundaryAfter("los9", 3) is false
 	idx >= lower.Length then true else SpeechTidy.IsWordChar(lower.characters(idx)) is false
 IsHiddenNudge Boolean
-	AssemblyLogic("Speak ONLY this line").IsHiddenNudge
+	AssemblyLogic("Speak ONLY this line").IsHiddenNudge and AssemblyLogic("Describe the overview now").IsHiddenNudge
+	AssemblyLogic("Continue immediately with step 2").IsHiddenNudge
+	AssemblyLogic("Greet").IsHiddenNudge and AssemblyLogic("hello").IsHiddenNudge is false
 	if text.StartsWith("Greet me now") or text.StartsWith("Speak ONLY this")
 		return true
 	if text.StartsWith("Describe the overview") or text.StartsWith("Continue immediately with")
 		return true
 	GreetingNudge.StartsWith(text)
 HandleTools(toolCall Json) Text
-	Json(AssemblyLogic("").HandleTools(Json("{\"functionCalls\":[]}")))("sections").Elements.Length is 0
+	AssemblyLogic("").HandleTools(Json("{\"functionCalls\":[]}")) is "{\"sections\":[],\"replies\":[]}"
+	AssemblyLogic("").HandleTools(ShowToolJson).StartsWith("{\"sections\":[\"luke-step-2\"],\"replies\":")
+	AssemblyLogic("").HandleTools(ShowToolJson).EndsWith("\"response\":{\"result\":\"luke-step-2\"}}]}")
+	AssemblyLogic("").HandleTools(OtherToolJson).StartsWith("{\"sections\":[],\"replies\":[{\"name\":\"o\",")
+	AssemblyLogic("").HandleTools(OtherToolJson).EndsWith("\"response\":{\"result\":\"ok\"}}]}")
 	mutable sections = JsonWriter.Array
 	mutable replies = JsonWriter.Array
 	for toolCall("functionCalls").Elements
@@ -141,7 +162,9 @@ ExtractSection(rawArgs Json) Text
 	args = rawArgs.text.Trim.StartsWith("\"") then Json(rawArgs to Text) else rawArgs
 	args("section") to Text
 BuildReply(fc Json, secId Text) JsonWriter
-	AssemblyLogic("").BuildReply(Json("{\"id\":\"fc_1\"}"), OverviewId).text.IndexOf(OverviewId) > 0
+	AssemblyLogic("").BuildReply(Json("{\"id\":\"1\"}"), "s").text.StartsWith("{\"name\":\"show_section\",\"id\":\"1\",")
+	AssemblyLogic("").BuildReply(Json("{\"id\":\"1\"}"), "s").text.EndsWith("\"response\":{\"result\":\"s\"}}")
+	AssemblyLogic("").BuildReply(Json("{\"name\":\"p\"}"), "").text is "{\"name\":\"p\",\"response\":{\"result\":\"ok\"}}"
 	fcName = fc(NameKey) to Text
 	name = fcName is "" then ToolName else fcName
 	id = fc("id") to Text
