@@ -5,7 +5,6 @@ has headersRaw Text
 has body Text
 constant LineBreak = "\r\n"
 constant HeaderSep = "\r\n\r\n"
-constant MaxHeaderScan = 65536
 constant BomChar = 65279
 constant ZeroAscii = 48
 constant NineAscii = 57
@@ -45,19 +44,6 @@ StripBom(raw Text) Text
 	ChatHttp.Empty.StripBom(Character(BomChar) + "hi") is "hi" and ChatHttp.Empty.StripBom("") is ""
 	ChatHttp.Empty.StripBom("ab") is "ab"
 	raw.Length > 0 and raw.characters(0).number is BomChar then raw.Substring(1) else raw
-IsComplete(raw Text) Boolean
-	ChatHttp.IsComplete("GET / HTTP/1.1\r\n\r\n") and ChatHttp.IsComplete("POST / HTTP/1.1\r\nContent-Length: x\r\n\r\n")
-	ChatHttp.IsComplete("GET / HTTP/1.1\r\n") is false
-	ChatHttp.IsComplete("POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n{") is false
-	ChatHttp.IsComplete("POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}")
-	ChatHttp.IsComplete("a".Repeat(MaxHeaderScan + 1))
-	headEnd = raw.IndexOf(HeaderSep)
-	if headEnd < 0
-		return raw.Length > MaxHeaderScan
-	lenText = ChatHttp.Parse(raw).Header("content-length")
-	if lenText is "" or IsDigits(lenText) is false
-		return true
-	raw.Substring(headEnd + HeaderSep.Length).Bytes.Length >= (lenText to Number)
 IsDigits(text Text) Boolean
 	ChatHttp.IsDigits("123")
 	ChatHttp.IsDigits("12a") is false

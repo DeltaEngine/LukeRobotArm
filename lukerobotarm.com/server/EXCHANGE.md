@@ -89,10 +89,8 @@ second rule, it only writes the error mode `DetailedLocalOnly` for the site.
 but it ended at the limit after 65 to 151 minutes as soon as one request in a hundred was a too large one, and
 about 2,200 ordinary POST requests with a body of 8 KB end it in under a minute, also with the voice off. With
 ordinary visitors only it stayed at 59 MB. Its memory is given back too late, see `LukeChat/README.md`. Do the
-steps below only after that is repaired and a new trial of some hours stays flat. With `LUKE_MONGO_URL` set two
-more things count: the price program is started every 30 seconds and its memory (about 95 MB) counts into the
-same limit, and while Windows starts it nobody is answered (3 ms usually, seconds at times). Servers of the
-trial that start it answered nobody for 14 and 22 s once each, the one without a database never.
+steps below only after that is repaired and a new trial of some hours stays flat. With `LUKE_MONGO_URL` set the
+price program runs beside it all the time, its memory (about 90 MB) counts into the same limit.
 
 `LukeChat.exe` answers on port 8788 unless `LUKE_CHAT_PORT` says otherwise, so it can run beside the live one.
 
@@ -104,6 +102,8 @@ trial that start it answered nobody for 14 and 22 s once each, the one without a
 3. The lines of part 1. The second answer must be `403`.
 
 Way back: put the old action back into the task and run the lines again.
-It does not wait for the database: `prices.mjs --catalog-file` runs beside it, at most every 30 seconds and for
-at most 5 seconds. Only who asks for prices waits for that answer. After a look that gave nothing nobody waits
-again, the last prices (or those of the file) are answered at once while the next looks run.
+
+It does not wait for the database: `prices.mjs --listen` is started once with it, on a free port of this computer,
+and ends some seconds after it. The server asks it every 30 seconds beside its other work and answers the last
+prices meanwhile (those of the file while there are none). Should the price program end, the last prices stay until
+the task is started again.

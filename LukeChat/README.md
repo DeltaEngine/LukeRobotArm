@@ -18,31 +18,37 @@ Every answer was right and the quick ones took 2 to 3 ms, but the memory is give
 | 2,200 POST requests with a body of 8 KB, voice off | ended at the limit in under a minute |
 | `luke-chat.mjs`, a new visitor every second, database, 89 minutes | 91 to 109 MB, still up |
 
-What has to change before the next trial, the first two in the Strict runtime:
+What has to change in the Strict runtime before the next trial:
 
 1. A loop that keeps values across its turns reaches too few collections: a server of two files that only reads
    its callers ran no collection in 5,980 requests of 8 KB and reached the limit.
 2. Large blocks that died stay in the heap: the server reached the limit with 2 to 13 MB alive.
-3. `Caller.IsDue` converts and parses every waiting caller again in every turn (every 2 ms).
-4. `SessionLimits` never forgets a visitor and copies its dictionaries for every token request.
-5. With `LUKE_MONGO_URL`: who asks for prices while the price program runs waits for it (0.4 s usually, 5 s at
-   most) although older prices are at hand, the program's memory (about 95 MB) counts into the same limit, and
-   `Process.Launch` returns only when Windows has started it (3 ms usually, seconds at times), nobody is answered
-   meanwhile. Trial servers with a database answered nobody for 14 and 22 s once each (the call they stood in is
-   not logged), the one without a database never.
+
+Repaired after the trial, each with a test:
+
+- A waiting caller was parsed again in every turn (every 2 ms). Its length is now worked out when bytes arrive:
+  100 callers that hold back the last byte of 8 KB cost no memory, before they ended the server.
+- The tables of visitors never forgot anybody. `SessionLimits` now drops what is older than a day at the first
+  token request of a day. A token request still copies the tables (about 4 ms more with 6,000 visitors).
+- With `LUKE_MONGO_URL` everybody waited while Windows started the price program or opened its file (3 ms usually,
+  seconds at times, 22 s once while Windows searched the whole drive). The program is now started once, before the
+  first caller, and asked over a connection: the loop that serves starts no program and opens no file. Who asks for
+  prices gets the last ones at once. The program's memory (about 90 MB) counts into the same limit all the time,
+  and if it ends, the last prices stay until the server is started again.
 
 Run tests / checks: `strict check LukeChat`
 Build native binary: `strict build LukeChat/LukeChat.strict`
 
 | Type | What it does |
 | --- | --- |
-| `SessionLimits` | release/debug session limits, 24-hour user/IP rate-limit slots, the tokens asked for per visitor and network, a slot given back when Google gives no token |
+| `SessionLimits` | release/debug session limits, 24-hour user/IP rate-limit slots, the tokens asked for per visitor and network, a slot given back when Google gives no token, visitors of past days forgotten |
 | `LiveSetup` | Gemini Live `bidiGenerateContentSetup` payload, prompt substitution, health check JSON |
 | `ChatHttp` | HTTP request parsing, query/header backup extraction, URL encoding/decoding, route matching |
 | `ChatCors` | trusted-proxy `X-Forwarded-For` handling, own pages only as origin (http and https), response framing |
 | `Visitor` | the key a caller is counted under: address without the port IIS adds, IPv6 by its /64 network |
-| `CatalogStore` | 30-second catalog cache reading Mongo when `LUKE_MONGO_URL` is set: `prices.mjs --catalog-file` is started beside the server, never waited for, stopped after 5 seconds, a failed read is kept as long |
-| `CatalogWaiter` | a caller who asked for prices while that program runs, answered when it ends |
+| `CatalogStore` | the prices: those of the file, or with `LUKE_MONGO_URL` those of the database, asked every 30 seconds from `prices.mjs --listen`, which runs as long as the server; after a failed look the last ones stay and the next look follows 2 seconds later |
+| `CatalogWaiter` | a caller who asked for prices before the first look ended, the only one who waits |
+| `Caller` | one connection: its bytes, how many the request needs (worked out when bytes arrive), 2 seconds of patience, 64 KB at most |
 | `TokenPending` | non-blocking Gemini token request handle polled alongside incoming HTTP callers |
 | `EnvConfig` | `.env` file loading, prompt/prices path resolution, `GEMINI_API_KEY` / port 8788 / debug config / `LUKE_VOICE=1` turns the voice on |
 | `LukeChat` | concurrent TCP HTTP server (`Socket.Local`), async `auth_tokens` minting (`Http.Start`/`Poll`), request logs without key or IP |

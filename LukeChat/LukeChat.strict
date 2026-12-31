@@ -13,6 +13,7 @@ constant HttpNoContent = 204
 constant HttpBad = 400
 constant HttpForbidden = 403
 constant HttpNotFound = 404
+constant Asked = "GET /api/catalog HTTP/1.1\r\n\r\n"
 constant HttpTimeout = 408
 constant HttpTooLarge = 413
 constant HttpMethodNotAllowed = 405
@@ -53,9 +54,11 @@ Run slow
 	server = Socket.Local(cfg.Port)
 	if server is Error
 		return Error("Port " + cfg.Port + " is in use")
+	prices = CatalogStore.Empty.Open(cfg)
 	tag = (cfg.IsDebug then DebugKey else "release") + ", hasKey=" + (cfg.ApiKey is not "")
-	logger.Log("luke-chat (Strict) on 127.0.0.1:" + Socket.Port(server) + " (" + tag + ")")
-	ServeLoop(LukeChat(logger, cfg, SessionLimits.Empty, LiveSetup(cfg.LoadPrompt)), server)
+	source = prices.port is 0 then ", prices of the file)" else ", prices of the database)"
+	logger.Log("luke-chat (Strict) on 127.0.0.1:" + Socket.Port(server) + " (" + tag + source)
+	ServeLoop(LukeChat(logger, cfg, SessionLimits.Empty, LiveSetup(cfg.LoadPrompt), prices), server)
 	Socket.Close(server)
 ServeLoop(initial LukeChat, server Number) slow
 	mutable current = initial
@@ -63,7 +66,7 @@ ServeLoop(initial LukeChat, server Number) slow
 	for as long as true
 		callers = Caller.Read(Caller.Accept(server, callers))
 		now = Process.Elapsed
-		current = current.Answer(callers, now).PollPendings
+		current = current.Answer(callers, now).PollPendings(now)
 		callers = Caller.Keep(callers, now)
 Answer(callers Callers, now Number) LukeChat slow
 	mutable current = value
@@ -71,10 +74,10 @@ Answer(callers Callers, now Number) LukeChat slow
 		if value.IsDue(now)
 			current = current.Reply(value)
 	current
-PollPendings LukeChat slow
-	if catalogs.look is 0 and pendings.Length is 0
+PollPendings(now Number) LukeChat slow
+	if pendings.Length is 0 and catalogs.IsIdle(now)
 		return value
-	polled = AnswerWaiters(catalogs.Poll(Time.Now))
+	polled = AnswerWaiters(catalogs.Poll(now))
 	mutable remaining = List(TokenPending)
 	mutable next = LukeChat(logger, config, store, setupHelper, polled, List(TokenPending))
 	for pendings
@@ -84,7 +87,7 @@ PollPendings LukeChat slow
 		remaining = stepped.Done then remaining else remaining + stepped
 	LukeChat(logger, config, next.store, setupHelper, next.catalogs, remaining)
 AnswerWaiters(polled CatalogStore) CatalogStore slow
-	if polled.waiters.Length is 0 or polled.IsHolding
+	if polled.waiters.Length is 0 or polled.cachedJson is ""
 		return polled
 	for polled.waiters
 		value.caller.Finish(ChatCors.FormatReply(HttpOk, polled.Body, true, value.origin))
@@ -107,14 +110,14 @@ FinishSuccess(done TokenPending, token Text) LukeChat slow
 	logger.Log(LogLine(PostMethod, done.meta(PathKey) to Text, HttpOk))
 	value
 Reply(caller Caller) LukeChat slow
-	outcome = Outcome(caller)
+	req = ChatHttp.Parse(caller.Request)
+	outcome = Outcome(caller, req)
 	if outcome is Error
 		logger.Log("Request failed: " + Short(outcome.Name))
 		caller.Finish(ChatCors.FormatReply(HttpBad, JsonWriter.Object.With(ErrorKey, "Bad request").text, false, ""))
 		return value
 	if outcome.pending.IsActive or outcome.isHeld
 		return outcome.nextState
-	req = ChatHttp.Parse(caller.Request)
 	caller.Finish(ChatCors.FormatReply(outcome.status, outcome.body, outcome.noStore, outcome.origin))
 	logger.Log(LogLine(req.Method is "" then "-" else req.Method, req.Path, outcome.status))
 	outcome.nextState
@@ -122,18 +125,17 @@ Short(text Text) Text
 	Initial("").Short("abc") is "abc"
 	Initial("").Short("a".Repeat(LogLimit + 1)).Length is LogLimit
 	text.Length > LogLimit then text.Substring(0, LogLimit) else text
-Outcome(caller Caller) ChatOutcome slow
-	Initial("hi").Outcome(Caller(0, 0, "GET /api/catalog HTTP/1.1\r\n\r\n".Bytes)).status is HttpOk
-	Initial("hi").Outcome(Caller(0, 0, "GET /api/catalog HTTP/1.1\r\n".Bytes)).status is HttpTimeout
-	Initial("hi").Outcome(Caller(0, 0, "a".Repeat(Caller.MaxBytes + 1).Bytes)).status is HttpTooLarge
+Outcome(caller Caller, req ChatHttp) ChatOutcome slow
+	Initial("hi").Outcome(Caller.Nobody.Fed(Asked.Bytes), ChatHttp.Parse(Asked)).status is HttpOk
+	Initial("hi").Outcome(Caller.Nobody, ChatHttp.Empty).status is HttpTimeout
+	Initial("hi").Outcome(Caller(0, 0, "a".Repeat(Caller.MaxBytes + 1).Bytes), ChatHttp.Empty).status is HttpTooLarge
 	if caller.IsTooLarge
 		return ChatOutcome(value, HttpTooLarge, JsonWriter.Object.With(ErrorKey, "Request too large").text)
 	if caller.IsWhole
-		return HandleCaller(caller)
+		return HandleCaller(caller, req)
 	ChatOutcome(value, HttpTimeout, JsonWriter.Object.With(ErrorKey, "Request timeout").text)
-HandleCaller(caller Caller) ChatOutcome slow
-	Initial("hi").HandleCaller(Caller(0, 0, "OPTIONS /api/luke-session HTTP/1.1\r\n\r\n".Bytes)).status is HttpNoContent
-	req = ChatHttp.Parse(caller.Request)
+HandleCaller(caller Caller, req ChatHttp) ChatOutcome slow
+	Initial("hi").HandleCaller(Caller.Nobody, ChatHttp.Parse(Asked.Replace("GET", "OPTIONS"))).status is HttpNoContent
 	allowed = ChatCors.AllowedOrigin(req.Header(OriginKey), config.IsDebug)
 	if req.Header(OriginKey) is not "" and allowed is ""
 		return ChatOutcome(value, HttpForbidden, JsonWriter.Object.With(ErrorKey, DisallowedOriginMsg).text)
@@ -144,7 +146,7 @@ ServeCatalog(caller Caller, req ChatHttp, allowed Text) ChatOutcome slow
 	if req.Method is not GetMethod
 		errJson = JsonWriter.Object.With(ErrorKey, "GET only").text
 		return ChatOutcome(value, HttpMethodNotAllowed, errJson, false, allowed)
-	nextCat = catalogs.Ask(config, CatalogWaiter(caller, allowed, req.Path))
+	nextCat = catalogs.Ask(CatalogWaiter(caller, allowed, req.Path))
 	next = LukeChat(logger, config, store, setupHelper, nextCat, pendings)
 	isHeld = nextCat.waiters.Length > catalogs.waiters.Length
 	ChatOutcome(next, HttpOk, nextCat.Body, true, allowed, TokenPending.None, isHeld)
@@ -182,5 +184,5 @@ StartAsyncMint(caller Caller, req ChatHttp, fields Json, nextStore SessionLimits
 	meta = JsonWriter.Object.With(UserIdKey, uid).With(OriginKey, allowed).With(SessionMsKey, sessionMs)
 	taken = meta.With(IpKey, ChatCors.ClientIp(req, LocalPeer)).With(TakenKey, nextStore.TakenAt(uid, config.IsDebug))
 	body = SessionToken(config).LockedBody(sessionMs, setup)
-	pending = TokenPending(caller, Json(taken.With(PathKey, req.Path).text), nextStore, setup, body).StartFirst(config)
+	pending = TokenPending(caller, Json(taken.With(PathKey, req.Path).text), setup, body).StartFirst(config)
 	ChatOutcome(WithPending(pending, nextStore), HttpOk, "", false, allowed, pending)

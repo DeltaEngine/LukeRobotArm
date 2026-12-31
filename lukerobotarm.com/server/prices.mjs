@@ -9,7 +9,8 @@
  * Ceiling: 30s in-process cache. Upgrade: drop it when there is an admin write route.
  */
 import { MongoClient } from 'mongodb';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SEED, normalizeJoints, normalizePrices, selfCheck } from './price-math.mjs';
@@ -124,15 +125,16 @@ if (direct && process.argv.includes('--catalog-json')) {
   process.exit(0);
 }
 
-// For LukeChat.exe, which does not wait for this program: the file is there whole or not at all, and then it is done.
-if (direct && process.argv.includes('--catalog-file')) {
+// For LukeChat.exe: the prices on a port of this computer, for as long as the program that started this one runs. It asks
+// over a connection because starting a program or opening a file waits whenever Windows holds the drive (22 s once).
+if (direct && process.argv.includes('--listen')) {
   loadDotEnv();
-  const file = process.argv[process.argv.indexOf('--catalog-file') + 1];
-  const out = await readCatalog();
-  writeFileSync(`${file}.part`, JSON.stringify(out));
-  renameSync(`${file}.part`, file);
-  if (client) await client.close();
-  process.exit(0);
+  const owner = process.ppid;
+  setInterval(() => { try { process.kill(owner, 0); } catch { process.exit(0); } }, 5_000);
+  createServer(async (_, response) => {
+    const out = JSON.stringify(await readCatalog());
+    response.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' }).end(out);
+  }).listen(Number(process.argv[process.argv.indexOf('--listen') + 1]), '127.0.0.1');
 }
 
 if (direct && process.argv.includes('--seed')) {

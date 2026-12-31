@@ -1,39 +1,76 @@
 has socket Number
 has since Number
 has bytes Numbers
+has needed = 0
 constant Patience = 2
 constant MaxBytes = 65536
 constant Breath = 0.02
 constant Tick = 0.002
+constant HeadLimit = 200
+constant SeparatorLength = 4
+constant Return = 13
+constant NewLine = 10
 constant Small = "GET / HTTP/1.1\r\n\r\n"
-constant Post = "POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n"
+constant Post = "POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n"
+constant Endless = "POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n"
+constant Nobody = Caller(0, 5)
 More Caller slow
 	Caller(0, 0).More is Error
 	pending = Socket.Pending(socket)
 	if pending is Error
 		return pending
 	room = MaxBytes + 1 - bytes.Length
-	pending <= 0 or room <= 0 then value else Caller(socket, since, bytes + Socket.Receive(socket, pending.Minimum(room)))
+	pending <= 0 or room <= 0 then value else Fed(Socket.Receive(socket, pending.Minimum(room)))
+Fed(more Numbers) Caller
+	Nobody.Fed(Small.Bytes).needed is Small.Length and Nobody.Fed("GET / HTTP/1.1\r\n".Bytes).needed is 0
+	Nobody.Fed("GET / HTTP/1.1\r\n\r".Bytes).Fed("\n".Bytes).needed is Small.Length
+	Nobody.Fed(Post.Bytes).needed is Post.Length + 2
+	Nobody.Fed(Post.Bytes).Fed("{}".Bytes).needed is Post.Length + 2
+	Nobody.Fed(Post.Replace("2", "-5").Bytes).needed is Post.Length + 1
+	Nobody.Fed(Post.Replace("2", "x").Bytes).needed is Post.Length
+	total = bytes + more
+	Caller(socket, since, total, needed is 0 then CountNeeded(total, bytes.Length) else needed)
+CountNeeded(total Numbers, known Number) Number
+	Nobody.CountNeeded(Small.Bytes, 0) is Small.Length
+	Nobody.CountNeeded(Small.Bytes, Small.Length - 1) is Small.Length
+	Nobody.CountNeeded(Small.Bytes, Small.Length) is 0
+	headEnd = FindHeadEnd(total, (known - SeparatorLength + 1).Maximum(0))
+	if headEnd is 0
+		return 0
+	lenText = ChatHttp.Parse(Text.Utf8(total.Slice(0, headEnd))).Header("content-length")
+	lenText is not "" and ChatHttp.IsDigits(lenText) then headEnd + lenText to Number else headEnd
+FindHeadEnd(total Numbers, start Number) Number
+	Nobody.FindHeadEnd(Small.Bytes, 0) is Small.Length and Nobody.FindHeadEnd("\r\n\r\n".Bytes, 0) is SeparatorLength
+	Nobody.FindHeadEnd(Small.Bytes, Small.Length - SeparatorLength + 1) is 0
+	Nobody.FindHeadEnd("\r\n\r".Bytes, 0) is 0 and Nobody.FindHeadEnd(List(Number), 0) is 0
+	mutable at = start
+	for as long as at + SeparatorLength <= total.Length
+		if total(at) is Return and total(at + 1) is NewLine and total(at + 2) is Return and total(at + 3) is NewLine
+			return at + SeparatorLength
+		at = at + 1
+	0
 Request Text
 	Caller(0, 0, Small.Bytes).Request is Small
 	Caller(0, 0).Request is ""
-	Text.Utf8(bytes)
+	ChatHttp.Parse(Caller(0, 0, ("GET /a?" + "b".Repeat(MaxBytes)).Bytes).Request).Path is "/a"
+	Caller(0, 0, "a".Repeat(MaxBytes + 1).Bytes).Request.Length is HeadLimit + 1
+	IsTooLarge then Text.Utf8(bytes.Slice(0, HeadLimit)) + " " else Text.Utf8(bytes)
 IsTooLarge Boolean
 	Caller(0, 0, Small.Bytes).IsTooLarge is false
 	Caller(0, 0, "a".Repeat(MaxBytes).Bytes).IsTooLarge is false
 	Caller(0, 0, "a".Repeat(MaxBytes + 1).Bytes).IsTooLarge
 	bytes.Length > MaxBytes
 IsWhole Boolean
-	Caller(0, 0, Small.Bytes).IsWhole
-	Caller(0, 0, "GET / HTTP/1.1\r\n".Bytes).IsWhole is false
-	Caller(0, 0).IsWhole is false
-	ChatHttp.IsComplete(Request)
+	Nobody.Fed(Small.Bytes).IsWhole and Nobody.IsWhole is false
+	Nobody.Fed("GET / HTTP/1.1\r\n".Bytes).IsWhole is false
+	Nobody.Fed((Post + "{").Bytes).IsWhole is false and Nobody.Fed((Post + "{").Bytes).Fed("}".Bytes).IsWhole
+	needed > 0 and bytes.Length >= needed
 IsDue(now Number) Boolean
-	Caller(0, 5, Small.Bytes).IsDue(5)
-	Caller(0, 5, (Post + "a".Repeat(MaxBytes)).Bytes).IsDue(5)
-	Caller(0, 5, (Post + "a").Bytes).IsDue(5) is false
-	Caller(0, 5).IsDue(5 + Patience) and Caller(0, 5).IsDue(4.9 + Patience) is false
-	IsTooLarge or now - since >= Patience or IsWhole
+	Nobody.Fed(Small.Bytes).IsDue(5)
+	Nobody.Fed((Endless + "a".Repeat(MaxBytes)).Bytes).IsDue(5)
+	Nobody.Fed((Endless + "a").Bytes).IsDue(5) is false
+	Nobody.IsDue(5 + Patience) and Nobody.IsDue(4.9 + Patience) is false
+	IsWhole or IsTooLarge or now - since >= Patience
 Accept(server Number, callers Callers) Callers slow
 	Caller.Accept(0, List(Caller)) is Error
 	if Socket.Waiting(server, callers.Length is 0 then Breath else Tick) is not 1
@@ -52,7 +89,7 @@ Read(callers Callers) Callers slow
 			alive = alive + fed
 	alive
 Keep(callers Callers, now Number) Callers
-	Caller.Keep((Caller(0, 5), Caller(0, 5, Small.Bytes), Caller(0, 1)), 5).Length is 1
+	Caller.Keep((Nobody, Nobody.Fed(Small.Bytes), Caller(0, 1)), 5).Length is 1
 	for callers
 		if value.IsDue(now) is false
 			value

@@ -1,14 +1,14 @@
 // The Strict chat server (../LukeChat) under attack and beside server/luke-chat.mjs: `npm run chat-server-check`.
 // It runs on port 8788 with a memory limit, the token service of Google is one in this script. Port 8787 is never used.
-// The database is one in this script too: it answers, answers slowly or hangs while 60 others ask (takes 1.5 minutes).
+// The database is a stand-in too: it answers, answers slowly or hangs while 60 others ask, on 8788, 8789 and 8791 at once.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { resolve } from 'node:path';
-import { BSON } from 'mongodb';
 import { handleLukeRequest } from '../server/luke-chat.mjs';
+import { startMongo } from './mongo-stand-in.mjs';
 
 const PORT = 8788;
 const KEY = 'CHECK-KEY-0123456789-0123456789-01234';
@@ -55,14 +55,15 @@ const server = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
 server.stdout.on('data', (chunk) => { log += chunk; });
 server.stderr.on('data', (chunk) => { log += chunk; });
 server.on('exit', (code) => { exitCode = code; });
-for (let tries = 0; tries < 50 && !log.includes(`127.0.0.1:${PORT}`); tries++) await wait(100);
+// Starting a program takes seconds on a busy computer.
+for (let tries = 0; tries < 300 && !log.includes(`127.0.0.1:${PORT}`); tries++) await wait(100);
 assert.ok(log.includes(`127.0.0.1:${PORT}`), `The server did not start: ${log}`);
 
 /** Raw bytes to the server. Resolves when it closes the connection or after `limit` ms. */
-function raw(data, { limit = 8000, pieces, apart = 0 } = {}) {
+function raw(data, { limit = 8000, pieces, apart = 0, port = PORT } = {}) {
   return new Promise((done) => {
     const started = performance.now();
-    const socket = net.connect(PORT, '127.0.0.1');
+    const socket = net.connect(port, '127.0.0.1');
     let text = '';
     const end = (how) => { clearTimeout(timer); socket.destroy(); done({ text, how, ms: performance.now() - started, status: Number(text.match(/^HTTP\/1\.1 (\d+)/)?.[1] ?? 0) }); };
     const timer = setTimeout(() => end('no answer'), limit);
@@ -74,11 +75,11 @@ function raw(data, { limit = 8000, pieces, apart = 0 } = {}) {
     socket.on('error', () => {});
   });
 }
-async function call(method, url, body, headers = {}, limit = 8000) {
+async function call(method, url, body, headers = {}, limit = 8000, port = PORT) {
   const text = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
   const lines = [`${method} ${url} HTTP/1.1`, 'Host: check', ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`)];
   if (text) lines.push('Content-Type: application/json', `Content-Length: ${Buffer.byteLength(text)}`);
-  const answer = await raw(`${lines.join('\r\n')}\r\n\r\n${text}`, { limit });
+  const answer = await raw(`${lines.join('\r\n')}\r\n\r\n${text}`, { limit, port });
   const json = answer.text.split('\r\n\r\n').slice(1).join('\r\n\r\n');
   return { ...answer, json: json ? JSON.parse(json) : null };
 }
@@ -214,7 +215,17 @@ assert.ok(beside.every(({ status, ms }) => status === 200 && ms < 500), `behind 
 for (const answer of await Promise.all([...silent, ...slow])) assert.ok(answer.status === 408 && answer.ms < 3000, `a silent sender got ${answer.status} after ${answer.ms.toFixed(0)} ms`);
 const pieces = await raw(null, { pieces: ['GET /api/cat', 'alog HTTP/1.1\r\nHo', 'st: x\r\n', '\r\n'], apart: 200 });
 assert.equal(pieces.status, 200, 'a request in four pieces');
-comparisons += 4;
+// The end of the head and the body are found over the pieces, and letters of two bytes count as two.
+const half = await raw(null, { pieces: ['POST /api/luke-session/end HTTP/1.1\r\nContent-Length: 15\r\n\r', '\n{"userId":"\u00e4', '"}'], apart: 200 });
+assert.ok(half.status === 204 && half.ms >= 400, `a head and a body in three pieces: ${half.status} after ${half.ms.toFixed(0)} ms`);
+// Callers that hold back the last byte of 60 KB: they are read once, not again in every turn (that was 0.25 GB in a second).
+const held = Array.from({ length: 20 }, () => raw(`POST /api/luke-session/end HTTP/1.1\r\nContent-Length: 60000\r\n\r\n${'{'.repeat(59_999)}`, { limit: 10_000 }));
+await wait(300);
+const besideHeld = await Promise.all(Array.from({ length: 40 }, () => call('GET', '/api/catalog')));
+assert.ok(besideHeld.every(({ status, ms }) => status === 200 && ms < 500), `behind 20 callers that hold back a byte the slowest of 40 took ${Math.max(...besideHeld.map(({ ms }) => ms)).toFixed(0)} ms`);
+for (const answer of await Promise.all(held)) assert.equal(answer.status, 408, 'a caller that holds back a byte');
+assert.ok(await alive(), `callers that hold back a byte ended the server: ${log.slice(-600)}`);
+comparisons += 6;
 
 // 2b. A slow token request holds up nobody else.
 tokenDelayMs = 1200;
@@ -255,90 +266,18 @@ assert.ok(!log.includes('203.0.113.'), 'visitor IP address leaked into log');
 assert.ok(!/ENDED AT THE LIMIT/.test(log), log.slice(-300));
 comparisons += 3;
 
-// 5. Prices from MongoDB (via mock OP_MSG server and LUKE_MONGO_URL) on port 8788 under 256 MB.
+// 5. Prices from MongoDB: `node server/prices.mjs --listen` runs beside the server and is asked over a connection.
 await new Promise((done) => server.on('exit', done));
-function opMsgReply(requestId, responseTo, doc) {
-  const payload = BSON.serialize(doc);
-  const msg = Buffer.alloc(16 + 4 + 1 + payload.length);
-  msg.writeInt32LE(msg.length, 0);
-  msg.writeInt32LE(requestId, 4);
-  msg.writeInt32LE(responseTo, 8);
-  msg.writeInt32LE(2013, 12);
-  msg.writeUInt32LE(0, 16);
-  msg.writeUInt8(0, 20);
-  payload.copy(msg, 21);
-  return msg;
-}
-function opQueryReply(requestId, responseTo, doc) {
-  const payload = BSON.serialize(doc);
-  const msg = Buffer.alloc(16 + 20 + payload.length);
-  msg.writeInt32LE(msg.length, 0);
-  msg.writeInt32LE(requestId, 4);
-  msg.writeInt32LE(responseTo, 8);
-  msg.writeInt32LE(1, 12); // OP_REPLY
-  msg.writeInt32LE(8, 16); // AwaitCapable
-  msg.writeBigInt64LE(0n, 20);
-  msg.writeInt32LE(0, 28);
-  msg.writeInt32LE(1, 32);
-  payload.copy(msg, 36);
-  return msg;
-}
-let mongoReqId = 10;
-let mongoHangs = false;
-let mongoWaitsMs = 0;
-const mongoServer = net.createServer((sock) => {
-  sock.on('error', () => {});
-  let buf = Buffer.alloc(0);
-  sock.on('data', (chunk) => {
-    buf = Buffer.concat([buf, chunk]);
-    while (buf.length >= 16) {
-      const len = buf.readInt32LE(0);
-      if (buf.length < len) break;
-      const packet = buf.subarray(0, len);
-      buf = buf.subarray(len);
-      const reqId = packet.readInt32LE(4);
-      const opCode = packet.readInt32LE(12);
-      const docOffset = opCode === 2013 ? 21 : packet.indexOf(0, 20) + 9;
-      const docLen = packet.readInt32LE(docOffset);
-      const cmd = BSON.deserialize(packet.subarray(docOffset, docOffset + docLen));
-      let reply = { ok: 1 };
-      if (mongoHangs && !(cmd.hello || cmd.isMaster || cmd.ismaster)) continue;
-      if (cmd.hello || cmd.isMaster || cmd.ismaster) {
-        reply = { isWritablePrimary: true, maxBsonObjectSize: 16777216, maxMessageSizeBytes: 48000000, maxWriteBatchSize: 100000, minWireVersion: 0, maxWireVersion: 21, ok: 1 };
-      } else if (cmd.find === 'prices') {
-        reply = {
-          cursor: {
-            id: 0n,
-            ns: 'Luke.prices',
-            firstBatch: [{ _id: 'shop', models: { mini: 299, standard: 599, pro: 899 }, addons: { customColor: 60, camera: 40, gamepad: 25, secondGripper: 50, rotate: 90, dof4: 180, kit: 30, reach: 45, column700: 25, column1000: 55, conveyor: 160 } }],
-          },
-          ok: 1,
-        };
-      } else if (cmd.find === 'control') {
-        reply = {
-          cursor: {
-            id: 0n,
-            ns: 'Luke.control',
-            firstBatch: [{ _id: 'joints', joints: [{ id: 'j1', label: 'Base', min: -90, max: 90, value: 0 }] }],
-          },
-          ok: 1,
-        };
-      }
-      const answer = opCode === 2013 ? opMsgReply(++mongoReqId, reqId, reply) : opQueryReply(++mongoReqId, reqId, reply);
-      setTimeout(() => sock.write(answer), cmd.find ? mongoWaitsMs : 0);
-    }
-  });
-});
-await new Promise((done) => mongoServer.listen(0, '127.0.0.1', done));
-const mongoUrl = `mongodb://127.0.0.1:${mongoServer.address().port}/Luke`;
-// These servers run without LUKE_VOICE=1, the voice is off: this token service must never be asked.
+// The servers without LUKE_VOICE=1 have the voice off: this token service must never be asked.
 let askedWhileOff = 0;
 const quiet = http.createServer((request, response) => { askedWhileOff++; response.end('{}'); });
 await new Promise((done) => quiet.listen(0, '127.0.0.1', done));
-async function withDatabase(test, voice = {}) {
-  const proc = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
+await new Promise((done) => google.listen(0, '127.0.0.1', done));
+const withVoice = { LUKE_VOICE: '1', LUKE_CHAT_TOKEN_URL: `http://127.0.0.1:${google.address().port}/v1beta/auth_tokens` };
+async function withDatabase(port, mongo, test, { limited = true, voice = {} } = {}) {
+  const proc = spawn(limited ? 'python' : exe, limited ? [MEMORY_LIMIT, '0.25', exe] : [], {
     cwd: resolve(import.meta.dirname, '../..'),
-    env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_MONGO_URL: mongoUrl, LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '', LUKE_VOICE: '', GEMINI_API_KEY: KEY, GOOGLE_API_KEY: '',
+    env: { ...process.env, LUKE_CHAT_PORT: String(port), LUKE_MONGO_URL: mongo.url, LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '', LUKE_VOICE: '', GEMINI_API_KEY: KEY, GOOGLE_API_KEY: '',
       LUKE_CHAT_TOKEN_URL: `http://127.0.0.1:${quiet.address().port}/v1beta/auth_tokens`, ...voice },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -347,78 +286,98 @@ async function withDatabase(test, voice = {}) {
   proc.stderr.on('data', (d) => { mongoLog += d; });
   const gone = new Promise((done) => proc.on('exit', done));
   try {
-    for (let tries = 0; tries < 50 && !mongoLog.includes(`127.0.0.1:${PORT}`); tries++) await wait(100);
-    assert.ok(mongoLog.includes(`127.0.0.1:${PORT}`), `the server with a database did not start: ${mongoLog}`);
-    await test();
+    for (let tries = 0; tries < 300 && !mongoLog.includes(`127.0.0.1:${port}`); tries++) await wait(100);
+    assert.ok(mongoLog.includes(`127.0.0.1:${port}`) && mongoLog.includes('prices of the database'), `the server with a database did not start: ${mongoLog}`);
+    await test((method, url, body, headers) => call(method, url, body, headers, 20_000, port));
   } finally {
     proc.kill();
     await gone;
   }
 }
-try {
-  await withDatabase(async () => {
-    const { status, json } = await call('GET', '/api/catalog');
+const seen = ({ status, json }) => `${status} ${json?.source} ${json?.catalog.prices.models.mini}`;
+const slowest = (answers) => Math.max(...answers.map(({ ms }) => ms));
+/** Asks for the prices once a second until they are as expected, at most `seconds` long. Every answer has to come at once. */
+async function pricesBecome(ask, expected, seconds) {
+  const answers = [];
+  for (let asks = 0; asks < seconds && seen(answers.at(-1) ?? {}) !== expected; asks++, await wait(1000)) answers.push(await ask('GET', '/api/catalog'));
+  assert.equal(seen(answers.at(-1)), expected, `after ${seconds} s`);
+  assert.ok(slowest(answers) < 500, `a price request waited ${slowest(answers).toFixed(0)} ms while the next look ran`);
+  return answers;
+}
+async function databaseAnswers() {
+  const mongo = await startMongo();
+  await withDatabase(8788, mongo, async (ask) => {
+    const { status, json } = await ask('GET', '/api/catalog');
     assert.deepEqual([status, json.source, json.catalog.prices.models.mini, json.catalog.control.joints[0].max], [200, 'mongo', 299, 90]);
     // 5b. The voice is off: the health answer says so, a session is refused calmly and costs the visitor nothing.
     const whileOff = [['GET', '/api/luke-session', undefined, {}], ['POST', '/api/luke-session', { userId: 'rosa-0030' }, from('203.0.113.30')]];
     for (const request of whileOff) {
-      const answer = await call(...request);
+      const answer = await ask(...request);
       same({ status: answer.status, json: answer.json }, await callOld(...request, false), `voice off, ${request[0]}`);
       assert.deepEqual([answer.status, answer.json.voice ?? answer.json.error], request[0] === 'GET' ? [200, false] : [503, "Luke's voice is not available at the moment."]);
     }
     assert.equal(askedWhileOff, 0, 'with the voice off the token service was asked');
-    comparisons += 3;
-  });
-  // 6. The server does not wait for the database, it only holds who asked for prices. 60 others beside one who asks:
-  // 20 want health, 20 start a session, 20 ask for prices as well.
-  await new Promise((done) => google.listen(0, '127.0.0.1', done));
-  const withVoice = { LUKE_VOICE: '1', LUKE_CHAT_TOKEN_URL: `http://127.0.0.1:${google.address().port}/v1beta/auth_tokens` };
-  const slowest = (answers) => Math.max(...answers.map(({ ms }) => ms));
-  async function besideOnePriceRequest(visitor) {
-    const first = call('GET', '/api/catalog', undefined, {}, 20_000);
-    await wait(300);
-    const others = await Promise.all(Array.from({ length: 60 }, (_, index) => index % 3 === 0 ? call('GET', '/api/luke-session')
-      : index % 3 === 1 ? call('POST', '/api/luke-session', { userId: `${visitor}-${index}` }, from(`198.51.100.${index}`))
-      : call('GET', '/api/catalog', undefined, {}, 20_000)));
-    const priced = [await first, ...others.filter((_, index) => index % 3 === 2)];
-    const quick = others.filter((_, index) => index % 3 !== 2);
-    assert.ok(quick.every(({ status }) => status === 200), `beside a price request: ${quick.map(({ status }) => status)}`);
-    assert.ok(slowest(quick) < 500, `beside a price request the slowest of 40 others took ${slowest(quick).toFixed(0)} ms`);
-    return { priced, quick };
-  }
-  // A slow database: who asks for prices waits for them and gets them, nobody else waits.
-  mongoWaitsMs = 1500;
-  await withDatabase(async () => {
-    const { priced, quick } = await besideOnePriceRequest('slow');
-    assert.deepEqual([...new Set(priced.map(({ status, json }) => `${status} ${json.source} ${json.catalog.prices.models.mini}`))], ['200 mongo 299']);
-    assert.ok(priced[0].ms >= 1500, `the prices of a slow database came after ${priced[0].ms.toFixed(0)} ms`);
-    console.log(`database slow (1.5 s for an answer): 40 others answered in at most ${slowest(quick).toFixed(0)} ms, the 21 who asked for prices got those of the database after ${(priced[0].ms / 1000).toFixed(1)} s`);
-  }, withVoice);
-  mongoWaitsMs = 0;
-  // A database that greets and then hangs: who asks for prices waits once, up to the time limit, for the prices of the
-  // file. After that nobody waits for this database again, the next looks run beside the answers.
-  mongoHangs = true;
-  await withDatabase(async () => {
-    const { priced, quick } = await besideOnePriceRequest('hang');
-    assert.deepEqual([...new Set(priced.map(({ status, json }) => `${status} ${json.source}`))], ['200 seed']);
-    assert.ok(priced[0].ms > 4000 && priced[0].ms < 8000, `the prices beside a hanging database came after ${priced[0].ms.toFixed(0)} ms`);
-    const next = await call('GET', '/api/catalog');
-    assert.ok(next.status === 200 && next.ms < 500, `the next price request waited ${next.ms.toFixed(0)} ms for a database that hangs`);
-    console.log(`database hangs: 40 others answered in at most ${slowest(quick).toFixed(0)} ms, the 21 who asked for prices got those of the file after ${(priced[0].ms / 1000).toFixed(1)} s, the next price request after ${next.ms.toFixed(0)} ms`);
-    await wait(30_500);
-    const later = [];
-    for (let asks = 0; asks < 8; asks++, await wait(1000)) later.push(await call('GET', '/api/catalog'));
-    assert.ok(later.every(({ status, json }) => status === 200 && json.source === 'seed') && slowest(later) < 500, `half a minute later a price request waited ${slowest(later).toFixed(0)} ms`);
-    const looking = spawnSync('powershell', ['-NoProfile', '-Command', "(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*--catalog-file*' } | Measure-Object).Count"], { encoding: 'utf8' });
-    assert.equal(looking.stdout.trim(), '0', `programs still asking the database after their time limit: ${looking.stdout} ${looking.stderr}`);
-    console.log(`half a minute later, while the next look hangs: 8 price requests in at most ${slowest(later).toFixed(0)} ms, no program left that asks the database`);
-  }, withVoice);
-  comparisons += 8;
-} finally {
-  google.close();
-  mongoServer.close();
-  quiet.close();
+    // A new price is there half a minute later, from the same program: no start of a program while the server serves.
+    const connections = mongo.accepted;
+    mongo.mini = 301;
+    const answers = await pricesBecome(ask, '200 mongo 301', 40);
+    assert.equal(mongo.accepted, connections, 'another program asked the database');
+    console.log(`database answers: a new price after ${answers.length} s, ${answers.length} price requests in at most ${slowest(answers).toFixed(0)} ms`);
+  }, { limited: false });
+  // Without a memory limit nothing but itself ends the program for the prices when the server is gone.
+  for (let tries = 0; tries < 200 && mongo.connections() > 0; tries++) await wait(100);
+  assert.equal(mongo.connections(), 0, 'the program for the prices still runs 20 s after its server ended');
+  comparisons += 6;
 }
+// 6. The server does not wait for the database, it only holds who asked for prices. 60 others beside one who asks:
+// 20 want health, 20 start a session, 20 ask for prices as well.
+async function besideOnePriceRequest(ask, visitor) {
+  const first = ask('GET', '/api/catalog');
+  await wait(300);
+  const others = await Promise.all(Array.from({ length: 60 }, (_, index) => index % 3 === 0 ? ask('GET', '/api/luke-session')
+    : index % 3 === 1 ? ask('POST', '/api/luke-session', { userId: `${visitor}-${index}` }, from(`198.51.100.${index}`))
+    : ask('GET', '/api/catalog')));
+  const priced = [await first, ...others.filter((_, index) => index % 3 === 2)];
+  const quick = others.filter((_, index) => index % 3 !== 2);
+  assert.ok(quick.every(({ status }) => status === 200), `beside a price request: ${quick.map(({ status }) => status)}`);
+  assert.ok(slowest(quick) < 500, `beside a price request the slowest of 40 others took ${slowest(quick).toFixed(0)} ms`);
+  assert.ok(priced[0].ms > 300 + slowest(quick) && priced[0].ms < 8000, `the first prices came after ${priced[0].ms.toFixed(0)} ms, not while the others asked`);
+  return { priced, quick };
+}
+// A slow database: who asks for prices waits for them and gets them, nobody else waits.
+async function databaseIsSlow() {
+  const mongo = await startMongo();
+  mongo.waitsMs = 1500;
+  await withDatabase(8789, mongo, async (ask) => {
+    const { priced, quick } = await besideOnePriceRequest(ask, 'slow');
+    assert.deepEqual([...new Set(priced.map(seen))], ['200 mongo 299']);
+    console.log(`database slow (1.5 s for an answer): 40 others answered in at most ${slowest(quick).toFixed(0)} ms, the 21 who asked for prices got those of the database after ${(priced[0].ms / 1000).toFixed(1)} s`);
+  }, { voice: withVoice });
+  mongo.stop();
+  comparisons += 4;
+}
+// A database that greets and then hangs: who asks for prices waits once, up to the time limit, for the prices of the
+// file. After that nobody waits for this database again, the next looks run beside the answers.
+async function databaseHangs() {
+  const mongo = await startMongo();
+  mongo.hangs = true;
+  await withDatabase(8791, mongo, async (ask) => {
+    const { priced, quick } = await besideOnePriceRequest(ask, 'hang');
+    assert.deepEqual([...new Set(priced.map(seen))], ['200 seed 249']);
+    const looks = mongo.accepted;
+    const later = [];
+    for (let asks = 0; asks < 35; asks++, await wait(1000)) later.push(await ask('GET', '/api/catalog'));
+    assert.ok(mongo.accepted > looks, 'no second look at the database within 35 s');
+    assert.deepEqual([...new Set(later.map(seen))], ['200 seed 249']);
+    assert.ok(slowest(later) < 500, `a price request waited ${slowest(later).toFixed(0)} ms for a database that hangs`);
+    mongo.hangs = false;
+    const back = await pricesBecome(ask, '200 mongo 299', 40);
+    console.log(`database hangs: 40 others answered in at most ${slowest(quick).toFixed(0)} ms, the 21 who asked for prices got those of the file after ${(priced[0].ms / 1000).toFixed(1)} s, the next ${later.length + back.length} price requests in at most ${slowest([...later, ...back]).toFixed(0)} ms, its prices ${back.length} s after it was back`);
+  }, { voice: withVoice });
+  mongo.stop();
+  comparisons += 7;
+}
+await Promise.all([databaseAnswers(), databaseIsSlow(), databaseHangs()]);
 
 console.log(`chat server check ok (${comparisons} comparisons, ${logLines.length} lines in the log)`);
 process.exit(0);

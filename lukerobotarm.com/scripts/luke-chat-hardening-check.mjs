@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { clientIp, handleLukeSession, handleLukeRequest, readJsonBody, visitorKey } from '../server/luke-chat.mjs';
 import { handleCatalogRequest } from '../server/prices.mjs';
-import { connections, mongo, startMongo, stopMongo } from './mongo-stand-in.mjs';
+import { startMongo } from './mongo-stand-in.mjs';
 
 // 1. Spoofed X-Forwarded-For cannot bypass IP limit; trust only local IIS and take the entry IIS wrote.
 assert.equal(
@@ -153,7 +153,8 @@ assert.ok(/errorMode['"],\s*['"](DetailedLocalOnly|Custom)['"]/.test(ps1), 'iis-
 
 // 5. The database hangs, comes back, hangs again and is gone: who asks for prices waits once for 2 seconds at most, and
 // after that nobody waits for half a minute (this clock goes ahead instead). The last prices stay, the seed is 249.
-process.env.LUKE_MONGO_URL = await startMongo();
+const mongo = await startMongo();
+process.env.LUKE_MONGO_URL = mongo.url;
 const clock = performance.now.bind(performance);
 let ahead = 0;
 performance.now = () => clock() + ahead;
@@ -184,11 +185,11 @@ try {
   await many(60, 'mongo 299', 1900, 3000, 'hangs later: the last prices');
   await many(60, 'mongo 299', 0, 200, 'and then at once');
   await new Promise((done) => setTimeout(done, 200));
-  assert.equal(connections(), 0, 'no connection to a hanging database is left');
+  assert.equal(mongo.connections(), 0, 'no connection to a hanging database is left');
   mongo.hangs = false;
   ahead += 30_000;
   await prices('mongo 301', 0, 1500, 'a new price after half a minute');
-  stopMongo();
+  mongo.stop();
   ahead += 30_000;
   await many(60, 'mongo 301', 0, 2500, 'the database is gone: the last prices');
   await many(60, 'mongo 301', 0, 200, 'and nobody waits for it again');

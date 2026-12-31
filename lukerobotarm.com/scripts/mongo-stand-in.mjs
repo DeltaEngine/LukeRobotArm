@@ -1,9 +1,9 @@
-// A database for the checks: answers the greeting and the prices, and does as `mongo` says: `hangs` (greets, then says
-// nothing any more), `waitsMs` before the prices, `mini` the price it knows. `finds` counts who asked for the prices.
+// A database for the checks: `const mongo = await startMongo()`. It answers the greeting and the prices and does as is set:
+// `hangs` (greets, then says nothing any more), `waitsMs` before the prices, `mini` the price it knows. It counts: `finds`
+// who asked for the prices, `accepted` all connections, `connections()` the open ones. `url` is for LUKE_MONGO_URL.
 import net from 'node:net';
 import { BSON } from 'mongodb';
 
-export const mongo = { hangs: false, waitsMs: 0, mini: 299, finds: 0 };
 let answerId = 10;
 
 function answerTo(packet, doc) {
@@ -21,7 +21,7 @@ function answerTo(packet, doc) {
   return Buffer.concat([head, payload]);
 }
 
-function reply(cmd) {
+function reply(cmd, mongo) {
   if (cmd.hello || cmd.isMaster || cmd.ismaster)
     return { isWritablePrimary: true, maxBsonObjectSize: 16777216, maxMessageSizeBytes: 48000000, maxWriteBatchSize: 100000, minWireVersion: 0, maxWireVersion: 21, ok: 1 };
   if (mongo.hangs) return null;
@@ -35,34 +35,36 @@ function reply(cmd) {
   return { ok: 1 };
 }
 
-const sockets = new Set();
-const server = net.createServer((sock) => {
-  sockets.add(sock);
-  sock.on('close', () => sockets.delete(sock));
-  sock.on('error', () => {});
-  let buf = Buffer.alloc(0);
-  sock.on('data', (chunk) => {
-    buf = Buffer.concat([buf, chunk]);
-    while (buf.length >= 16 && buf.length >= buf.readInt32LE(0)) {
-      const packet = buf.subarray(0, buf.readInt32LE(0));
-      buf = buf.subarray(packet.length);
-      const start = packet.readInt32LE(12) === 2013 ? 21 : packet.indexOf(0, 20) + 9;
-      const cmd = BSON.deserialize(packet.subarray(start, start + packet.readInt32LE(start)));
-      const doc = reply(cmd);
-      if (doc) setTimeout(() => sock.write(answerTo(packet, doc)), cmd.find ? mongo.waitsMs : 0);
-    }
-  });
-});
-
-/** Starts it on a free port and answers its address for LUKE_MONGO_URL. */
 export async function startMongo() {
+  const sockets = new Set();
+  const server = net.createServer((sock) => {
+    mongo.accepted++;
+    sockets.add(sock);
+    sock.on('close', () => sockets.delete(sock));
+    sock.on('error', () => {});
+    let buf = Buffer.alloc(0);
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 16 && buf.length >= buf.readInt32LE(0)) {
+        const packet = buf.subarray(0, buf.readInt32LE(0));
+        buf = buf.subarray(packet.length);
+        const start = packet.readInt32LE(12) === 2013 ? 21 : packet.indexOf(0, 20) + 9;
+        const cmd = BSON.deserialize(packet.subarray(start, start + packet.readInt32LE(start)));
+        const doc = reply(cmd, mongo);
+        if (doc) setTimeout(() => sock.write(answerTo(packet, doc)), cmd.find ? mongo.waitsMs : 0);
+      }
+    });
+  });
+  const mongo = {
+    hangs: false, waitsMs: 0, mini: 299, finds: 0, accepted: 0,
+    connections: () => sockets.size,
+    /** The database is gone: open connections end, new ones are refused. */
+    stop() {
+      server.close();
+      for (const sock of sockets) sock.destroy();
+    },
+  };
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  return `mongodb://127.0.0.1:${server.address().port}/Luke`;
+  mongo.url = `mongodb://127.0.0.1:${server.address().port}/Luke`;
+  return mongo;
 }
-/** The database is gone: open connections end, new ones are refused. */
-export function stopMongo() {
-  server.close();
-  for (const sock of sockets) sock.destroy();
-}
-/** How many connections are open now. */
-export const connections = () => sockets.size;
