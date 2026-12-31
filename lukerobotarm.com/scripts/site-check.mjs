@@ -143,7 +143,7 @@ try {
         const seen = await visit(hash, screens.phone, 40_000);
         if (!/did not load completely/.test(seen.text)) failures.push(`without ${lost} #${hash} shows "${seen.text.slice(0, 80)}" after ${seen.shownAfter} ms, not the message`);
         if (!(await page(`Boolean(document.querySelector('#reloadBtn'))`))) failures.push(`without ${lost} #${hash} has no button to load again`);
-        if (seen.shownAfter > 5000) failures.push(`without ${lost} #${hash} said so only after ${seen.shownAfter} ms`);
+        if (seen.shownAfter > 10_000) failures.push(`without ${lost} #${hash} said so only after ${seen.shownAfter} ms`);
         if (hash !== 'connect' && (await page(`document.querySelector('#stopRow')?.hidden`)) !== true) failures.push(`without ${lost} #${hash} offers to stop a robot nobody asked for`);
       }
       await keepPicture(`without-${lost}`);

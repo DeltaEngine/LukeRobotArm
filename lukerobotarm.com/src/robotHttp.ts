@@ -107,7 +107,7 @@ export function stops(last: Position | null): Motion[] {
 async function toMotion(payload: any): Promise<Motion> {
   if (!payload || typeof payload !== 'object') throw new Error(NO_COMMAND);
   if (payload.commands || payload.mode) return payload;
-  if (!isStrictReady()) throw new Error('The control logic (LukeWeb.wasm) is not loaded, only Stop and Release work');
+  if (!isStrictReady()) throw new Error(NO_LOGIC);
   let position: Position | undefined;
   let parameters: unknown;
   if (payload.command === 'set_joints') parameters = await ask('/parameters');
@@ -127,6 +127,12 @@ async function toMotion(payload: any): Promise<Motion> {
   }
   return motion;
 }
+
+const NO_LOGIC = 'The control logic (LukeWeb.wasm) is not loaded, only Stop and Release work';
+
+/** Plain like the stop, so that Release is offered also when the WASM fails. The same as NeedsRelease in ../LukeWeb. */
+export const needsRelease = (status: any) =>
+  status?.release_needed === true || (status?.release_needed !== false && status?.stopped === true);
 
 export const isStop = (payload: any) =>
   payload?.command === 'stop' || (payload?.command === 'move' && payload?.direction === 'stop');
@@ -212,6 +218,15 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
     const status = await ask('/status', undefined, 'GET', isUsing());
     // Plain, like the last angles: the stop has to know its way also when the WASM fails.
     hasStop = status.stopped !== undefined;
+    try {
+      await read(status, given);
+    } catch (error) {
+      if (isOpen && !isStrictReady()) arm({ needsRelease: needsRelease(status), text: NO_LOGIC, limits });
+      throw error;
+    }
+  }
+
+  async function read(status: any, given: string | false) {
     const first = callStrict<{ clearToken: boolean; isReady: boolean; needsRelease: boolean; text: string }>({
       op: 'status',
       status,
@@ -240,9 +255,11 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
   }
 
   async function poll() {
+    let hasAnswered = false;
     try {
       // Kept before the WASM is asked: the stop needs the last angles also when the WASM fails.
       last = await ask('/position', undefined, 'GET', isUsing());
+      hasAnswered = true;
       try {
         follow(last!);
       } finally {
@@ -253,8 +270,12 @@ export function openHttp({ up, down, log, arm, seen }: Events) {
     } catch (error) {
       if (!isStrictReady() && !isMissingTold) log(`⚠️ ${(error as Error).message}, only Stop and Release work`);
       isMissingTold = !isStrictReady();
+      // A robot that answers is not lost when only the WASM fails: Stop and Release stay.
+      if (hasAnswered && !isStrictReady()) {
+        lost = 0;
+        report(true);
       // A real robot sometimes takes seconds for one answer, so a single lost one means nothing.
-      if (++lost > 1 || !isUp) {
+      } else if (++lost > 1 || !isUp) {
         hasLimits = false;
         report(false);
       }

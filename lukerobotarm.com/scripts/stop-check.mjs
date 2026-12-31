@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isStop = (motion) => motion.description === 'Stop';
-const { openHttp, stops, isStop: isStopCommand } = await import(new URL(process.argv[2] ?? '../src/robotHttp.ts', import.meta.url));
+const { openHttp, stops, isStop: isStopCommand, needsRelease } = await import(new URL(process.argv[2] ?? '../src/robotHttp.ts', import.meta.url));
 const { initStrict, swapStrict, callStrict } = await import(new URL('../src/strictBridge.ts', import.meta.url));
 await initStrict();
 
@@ -263,7 +263,7 @@ const checks = {
     delete globalThis.navigator;
   },
   'without the WASM the stop goes out with the last angles, and no command does': () => withStrict(null, () => robot({}, async ({ http, taken, lines }) => {
-    assert.ok(!http.isUp() && http.takes({ command: 'stop' }) && !http.takes({ command: 'home' }));
+    assert.ok(http.isUp() && http.takes({ command: 'stop' }), 'a robot that answers counts as lost, a Stop from the failure message would wait forever');
     for (const command of COMMANDS) http.send(command);
     await wait(100);
     assert.equal(taken.length, 0, `sent without the WASM: ${JSON.stringify(last(taken))}`);
@@ -306,6 +306,25 @@ const checks = {
       await wait(20);
       assert.ok(state.stopped, 'no stop within 20 ms');
       assert.equal(before, 0, 'the stop asked the WASM before it was sent');
+    });
+  }),
+  'a WASM that fails during use: the robot is not called lost, Stop and Release are taken and offered': () => robot({ next: true }, async ({ http, state, taken }) => {
+    assert.ok(http.isUp(), 'not connected');
+    await withStrict(() => { throw new Error('unreachable'); }, async () => {
+      await wait(2300);
+      assert.equal(state.downs, 0, 'the robot answers, yet the page calls it lost');
+      assert.ok(http.takes({ command: 'stop' }) && http.takes({ command: 'release' }), 'Stop or Release is not taken');
+      http.send({ command: 'stop' });
+      await wait(1200);
+      assert.ok(state.stopped, 'no stop');
+      assert.equal(state.arm.needsRelease, true, 'Release is not offered');
+      assert.match(state.arm.text, /only Stop and Release work/);
+      http.send({ command: 'release' });
+      await wait(1200);
+      assert.deepEqual([state.stopped, state.arm.needsRelease], [false, false], 'the release did not arrive or is still offered');
+      for (const command of COMMANDS) http.send(command);
+      await wait(100);
+      assert.equal(taken.length, 0, `sent with a failed WASM: ${JSON.stringify(last(taken))}`);
     });
   }),
   'a wrong answer of the WASM never becomes a command': async () => {
@@ -391,6 +410,14 @@ const checks = {
       { command: 'move' }, { command: 'move', direction: null }, { command: 'home', direction: 'stop' }, { direction: 'stop' }, {}, { command: null }];
     for (const payload of payloads) assert.equal(callStrict({ op: 'isStop', payload }), isStopCommand(payload), JSON.stringify(payload));
     assert.ok(!isStopCommand(null) && !isStopCommand('stop') && isStopCommand({ command: 'stop', extra: 1 }));
+    const statuses = [{}, { stopped: true }, { stopped: false }, { release_needed: true }, { release_needed: false, stopped: true },
+      { release_needed: true, stopped: false }, { release_needed: null, stopped: true }, { release_needed: 'false', stopped: true },
+      { stopped: 'true' }, { stopped: 1 }, { stopped: null }, { release_needed: 'true' }, { release_needed: 1 }, { release_needed: 0, stopped: true }];
+    for (const status of statuses) {
+      const strict = callStrict({ op: 'status', status, refusal: '', hasToken: false, givenToken: false }).needsRelease;
+      assert.equal(needsRelease(status), strict, JSON.stringify(status));
+    }
+    assert.ok(needsRelease({ stopped: true }) && !needsRelease({}) && !needsRelease(null));
   },
   'limits come from the robot, if it has them': async () => {
     await robot({ next: true }, async ({ state }) => assert.deepEqual(state.arm.limits, { j1: { min: -170, max: 160 }, j4: { min: -90, max: 80 } }));

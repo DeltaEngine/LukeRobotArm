@@ -58,16 +58,14 @@ function setActiveButton(page: string) {
 
 /** Stops the robot in use, or else the one this browser talked to last. Nothing here asks the WASM. */
 function stopRobot(note: HTMLElement) {
-  const silent = `The robot at ${getHost()} does not answer.`;
-  const stop = () => (note.textContent = sendCommand('stop') ? 'Stop sent.' : silent);
-  if (isConnected()) return void stop();
-  connect(getHost());
+  if (!isConnected()) connect(getHost());
+  if (sendCommand('stop')) return void (note.textContent = 'Stop sent.');
+  // A WebSocket takes it once it is open.
   let off = () => {};
   off = onStatus((status) => {
     if (status === 'connecting') return;
     queueMicrotask(off);
-    if (status === 'connected') stop();
-    else note.textContent = silent;
+    note.textContent = status === 'connected' && sendCommand('stop') ? 'Stop sent.' : `The robot at ${getHost()} does not answer.`;
   });
 }
 
