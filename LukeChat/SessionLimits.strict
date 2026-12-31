@@ -3,6 +3,7 @@ has ips Dictionary(Text, Numbers)
 has active Dictionary(Text, Number)
 has asked Dictionary(Text, Numbers)
 has Reply = ""
+has sweptAt = 0
 constant DayMs = 86400000
 constant ReleaseSessionMs = 2700000
 constant DebugSessionMs = 1800000
@@ -57,6 +58,30 @@ Prune(hits Numbers, now Number) Numbers
 	for hits
 		if now - value < DayMs
 			value
+Swept(now Number) SessionLimits
+	Once.Swept(DayMs - 1).sweptAt is 0 and Once.Swept(DayMs).sweptAt is DayMs
+	Once.Swept(DayMs).asked.Length is 2 and Once.Swept(DayMs + 1).asked.Length is 0
+	Once.Swept(DayMs).users.Length is 1 and Once.Swept(DayMs).active.Length is 0
+	Once.Swept(DayMs + 1).users.Length is 0 and Once.Swept(DayMs + 1).ips.Length is 0
+	Once.Take("u2", "1", 2, false).Swept(DayMs + 1).users("u2") is (2)
+	if (now / DayMs).Floor is (sweptAt / DayMs).Floor
+		return value
+	SessionLimits(Recent(users, now), Recent(ips, now), Running(now), Recent(asked, now), Reply, now)
+Recent(hitsOf Dictionary(Text, Numbers), now Number) Dictionary(Text, Numbers)
+	Empty.Recent(Dictionary(("a", (1, 5)), ("b", (1))), DayMs + 1) is Dictionary(("a", (5)))
+	mutable kept = Dictionary(Text, Numbers)
+	for hitsOf
+		hits = Prune(value.Value, now)
+		if hits.Length > 0
+			kept(value.Key) = hits
+	kept
+Running(now Number) Dictionary(Text, Number)
+	Once.Running(2700000).Length is 1 and Once.Running(2700001).Length is 0
+	mutable kept = Dictionary(Text, Number)
+	for active
+		if value.Value > now
+			kept(value.Key) = value.Value
+	kept
 ClipId(raw Text) Text
 	Empty.ClipId("abc") is "abc"
 	Empty.ClipId(LongId) is "1234567890123456789012345678901234567890123456789012345678901234"
@@ -68,7 +93,7 @@ FailOutcome(status Number, reason Text, debug Boolean) SessionLimits
 	Empty.FailOutcome(LimitStatus, "No", false).Reply is Refusal + "No\",\"lim\":" + ReleaseLimits + "}"
 	Empty.FailOutcome(BadStatus, "No", true).Reply.EndsWith(",\"lim\":" + DebugLimits + "}")
 	base = JsonWriter.Object.With(OkKey, false).With("status", status).With("error", reason)
-	SessionLimits(users, ips, active, asked, base.With(LimKey, LimitsWriter(debug)).text)
+	SessionLimits(users, ips, active, asked, base.With(LimKey, LimitsWriter(debug)).text, sweptAt)
 Take(rawUserId Text, rawIp Text, now Number, debug Boolean) SessionLimits
 	Empty.Take("", "1.1.1.1", 1, false).Reply.StartsWith("{\"ok\":false,\"status\":400,\"error\":\"Missing user id\"")
 	ThreeBlank.Take("d", "unknown", 4, false).Reply.StartsWith(Refusal + "Too many")
@@ -80,8 +105,9 @@ Take(rawUserId Text, rawIp Text, now Number, debug Boolean) SessionLimits
 	NetworkNearlyFull.Take("u1", "1", 20, false).Reply.EndsWith(Fresh)
 	NetworkFull.Take("u1", "1", 20, false).Reply.StartsWith(Refusal + NetworkTooOften + "\"")
 	NetworkFull.Take("u1", "2", 20, false).Reply.EndsWith(Fresh)
-	userId = ClipId(rawUserId)
-	ip = ClipId(rawIp is "" then UnknownIp else rawIp)
+	Swept(now).Admit(ClipId(rawUserId), ClipId(rawIp is "" then UnknownIp else rawIp), now, debug)
+Admit(userId Text, ip Text, now Number, debug Boolean) SessionLimits
+	Empty.Admit("", "1", 1, false).Reply.IndexOf("Missing user id") > 0
 	if userId is ""
 		return FailOutcome(BadStatus, "Missing user id", debug)
 	cap = debug then DebugAsked else ReleaseAsked
@@ -101,7 +127,7 @@ TakeSlot(userId Text, ip Text, now Number, debug Boolean) SessionLimits
 	sessionMs = debug then DebugSessionMs else ReleaseSessionMs
 	if userId is in active and active(userId) > now
 		out = JsonWriter.Object.With(OkKey, true).With(LimKey, LimitsWriter(debug)).With(ReconnectKey, true).text
-		return SessionLimits(users, ips, active.set(userId, now + sessionMs), asked, out)
+		return SessionLimits(users, ips, active.set(userId, now + sessionMs), asked, out, sweptAt)
 	CheckLimits(userId, ip, now, debug)
 Count(key Text, now Number) SessionLimits
 	Once.asked(UserKey + "u1") is (1) and Once.asked(NetworkKey + "1") is (1)
@@ -110,7 +136,7 @@ Count(key Text, now Number) SessionLimits
 	Empty.Take("", "1", 1, false).asked.Length is 0
 	Once.Take("u1", "1", 2700001, false).asked(UserKey + "u1") is (1)
 	if Reply.EndsWith(Again) or Reply.EndsWith(Fresh)
-		return SessionLimits(users, ips, active, asked.set(key, GetHits(asked, key, now) + now), Reply)
+		return SessionLimits(users, ips, active, asked.set(key, GetHits(asked, key, now) + now), Reply, sweptAt)
 	value
 TakenAt(rawUserId Text, debug Boolean) Number
 	Once.TakenAt("u1", false) is 1 and OnceDebug.TakenAt("u1", true) is 1
@@ -131,7 +157,7 @@ GiveBack(rawUserId Text, rawIp Text, at Number) SessionLimits
 		return value
 	ip = ClipId(rawIp is "" then UnknownIp else rawIp)
 	nextIps = ips.set(ip, GetHits(ips, ip, at) - at)
-	SessionLimits(users.set(userId, users(userId) - at), nextIps, active.Remove(userId), asked)
+	SessionLimits(users.set(userId, users(userId) - at), nextIps, active.Remove(userId), asked, "", sweptAt)
 CheckLimits(userId Text, ip Text, now Number, debug Boolean) SessionLimits
 	ThreeIpHits.CheckLimits("d", "9", 4, false).Reply.StartsWith(Refusal + "Too many Luke sessions from this network")
 	Empty.CheckLimits("a", "9", 1, false).CheckLimits("a", "8", 2, false).Reply.StartsWith(Refusal + "Luke can only")
@@ -149,9 +175,9 @@ CheckLimits(userId Text, ip Text, now Number, debug Boolean) SessionLimits
 	sessionMs = debug then DebugSessionMs else ReleaseSessionMs
 	out = JsonWriter.Object.With(OkKey, true).With(LimKey, LimitsWriter(debug)).With(ReconnectKey, false).text
 	nextActive = active.set(userId, now + sessionMs)
-	SessionLimits(users.set(userId, userHits + now), ips.set(ip, ipHits + now), nextActive, asked, out)
+	SessionLimits(users.set(userId, userHits + now), ips.set(ip, ipHits + now), nextActive, asked, out, sweptAt)
 End(rawUserId Text) SessionLimits
 	OnceDebug.End("u1").Take("u1", "1", 2, true).Reply.EndsWith(Fresh)
 	OnceDebug.End("nobody").Take("u1", "1", 2, true).Reply.EndsWith(Again)
 	OnceDebug.End("u1").Reply is "" and Empty.End("nobody").Reply is ""
-	SessionLimits(users, ips, active.Remove(ClipId(rawUserId)), asked)
+	SessionLimits(users, ips, active.Remove(ClipId(rawUserId)), asked, "", sweptAt)

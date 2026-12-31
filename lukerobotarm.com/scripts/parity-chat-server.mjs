@@ -71,11 +71,12 @@ for (let i = 0; i < 200; i++) {
   });
 }
 
-// 2. Stateful takeSessionSlot & endSessionSlot trace (250+ steps across release & debug)
+// 2. Stateful takeSessionSlot & endSessionSlot trace: 250 steps across release & debug, then 300 over ten days, in which
+// the Strict server forgets the visitors of past days: that must not change an answer.
 const store = { users: new Map(), ips: new Map(), active: new Map() };
-for (let i = 0; i < 250; i++) {
-  const debug = i >= 150;
-  const now = 1_000_000 + i * 1000;
+for (let i = 0; i < 550; i++) {
+  const debug = i >= 150 && i < 250;
+  const now = 1_000_000 + i * 1000 + Math.max(0, i - 250) * 47 * 60_000;
   const userId = i % 7 === 0 ? '' : `user_${i % 12}`;
   const ip = `10.0.0.${i % 5}`;
   if (i % 6 === 5) {
