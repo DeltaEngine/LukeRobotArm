@@ -126,6 +126,9 @@ const steps = [
   { name: 'an answer without a token', plan: [[200, '{}']], request: ['POST', '/api/luke-session', { userId: 'nico-0014' }, from('203.0.113.14')] },
   { name: 'an answer that is no JSON', plan: [[200, '<html>busy</html>']], request: ['POST', '/api/luke-session', { userId: 'olga-0015' }, from('203.0.113.15')] },
   { name: 'half an answer', plan: [[200, '{"name":']], request: ['POST', '/api/luke-session', { userId: 'paul-0016' }, from('203.0.113.16')] },
+  // IIS writes address:port, and an IPv6 visitor has a whole network of addresses: neither makes a new visitor.
+  ...['203.0.113.20:50001', '203.0.113.20:50002', '203.0.113.20:50003', '203.0.113.20:50004', '[2001:db8:1:2::9]:50001', '[2001:db8:1:2:a:b:c:d]:50002', '2001:DB8:1:2::1', '[2001:db8:1:2:1:1:1:1]:50003', '[2001:db8:1:3::9]:50001']
+    .map((address, index) => ({ name: `visitor ${index} from ${address}`, request: ['POST', '/api/luke-session', { userId: `port-00${20 + index}` }, from(address)] })),
 ];
 async function run(caller) {
   plan.length = asked.length = tokens = 0;
@@ -163,7 +166,7 @@ function same(actual, expected, name) {
 }
 for (const [index, answer] of strict.answers.entries()) same(answer, old.answers[index], answer.name);
 same(strict.asked, old.asked, 'what the token service was asked');
-assert.deepEqual(strict.answers.map(({ status }) => status), [200, 200, 204, 429, 200, 200, 429, 200, 429, 200, 400, 400, 200, 200, 200, 200, 200, 200, 200, 204, 403, 204, 404, 404, 200, 502, 502, 429, 502, 502, 502, 502]);
+assert.deepEqual(strict.answers.map(({ status }) => status), [200, 200, 204, 429, 200, 200, 429, 200, 429, 200, 400, 400, 200, 200, 200, 200, 200, 200, 200, 204, 403, 204, 404, 404, 200, 502, 502, 429, 502, 502, 502, 502, 200, 200, 200, 429, 200, 200, 200, 429, 200]);
 assert.ok(strict.asked.every(({ body }) => Boolean(body.bidiGenerateContentSetup)), 'never mint unlocked token');
 let comparisons = strict.answers.length + strict.asked.length;
 
@@ -270,6 +273,7 @@ function opQueryReply(requestId, responseTo, doc) {
   return msg;
 }
 let mongoReqId = 10;
+let mongoHangs = false;
 const mongoServer = net.createServer((sock) => {
   sock.on('error', () => {});
   let buf = Buffer.alloc(0);
@@ -286,6 +290,7 @@ const mongoServer = net.createServer((sock) => {
       const docLen = packet.readInt32LE(docOffset);
       const cmd = BSON.deserialize(packet.subarray(docOffset, docOffset + docLen));
       let reply = { ok: 1 };
+      if (mongoHangs && !(cmd.hello || cmd.isMaster || cmd.ismaster)) continue;
       if (cmd.hello || cmd.isMaster || cmd.ismaster) {
         reply = { isWritablePrimary: true, maxBsonObjectSize: 16777216, maxMessageSizeBytes: 48000000, maxWriteBatchSize: 100000, minWireVersion: 0, maxWireVersion: 21, ok: 1 };
       } else if (cmd.find === 'prices') {
@@ -313,26 +318,41 @@ const mongoServer = net.createServer((sock) => {
 });
 await new Promise((done) => mongoServer.listen(0, '127.0.0.1', done));
 const mongoUrl = `mongodb://127.0.0.1:${mongoServer.address().port}/Luke`;
-const mongoServerProc = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
-  cwd: resolve(import.meta.dirname, '../..'),
-  env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_MONGO_URL: mongoUrl, LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '', GEMINI_API_KEY: KEY },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-let mongoLog = '';
-mongoServerProc.stdout.on('data', (d) => { mongoLog += d; });
-mongoServerProc.stderr.on('data', (d) => { mongoLog += d; });
+async function withDatabase(test) {
+  const proc = spawn('python', [MEMORY_LIMIT, '0.25', exe], {
+    cwd: resolve(import.meta.dirname, '../..'),
+    env: { ...process.env, LUKE_CHAT_PORT: '', LUKE_MONGO_URL: mongoUrl, LUKE_PARITY: '', LUKE_RELEASE: '1', LUKE_DEBUG: '', GEMINI_API_KEY: KEY },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let mongoLog = '';
+  proc.stdout.on('data', (d) => { mongoLog += d; });
+  proc.stderr.on('data', (d) => { mongoLog += d; });
+  const gone = new Promise((done) => proc.on('exit', done));
+  try {
+    for (let tries = 0; tries < 50 && !mongoLog.includes(`127.0.0.1:${PORT}`); tries++) await wait(100);
+    assert.ok(mongoLog.includes(`127.0.0.1:${PORT}`), `the server with a database did not start: ${mongoLog}`);
+    await test();
+  } finally {
+    proc.kill();
+    await gone;
+  }
+}
 try {
-  for (let tries = 0; tries < 50 && !mongoLog.includes(`127.0.0.1:${PORT}`); tries++) await wait(100);
-  assert.ok(mongoLog.includes(`127.0.0.1:${PORT}`), `mongo server did not start: ${mongoLog}`);
-  const mongoRes = await fetch(`http://127.0.0.1:${PORT}/api/catalog`);
-  assert.equal(mongoRes.status, 200);
-  const mongoBody = await mongoRes.json();
-  assert.equal(mongoBody.source, 'mongo', `expected mongo source, got ${JSON.stringify(mongoBody)}`);
-  assert.equal(mongoBody.catalog.prices.models.mini, 299);
-  assert.equal(mongoBody.catalog.control.joints[0].max, 90);
-  comparisons++;
+  await withDatabase(async () => {
+    const { status, json } = await call('GET', '/api/catalog');
+    assert.deepEqual([status, json.source, json.catalog.prices.models.mini, json.catalog.control.joints[0].max], [200, 'mongo', 299, 90]);
+  });
+  // 6. A database that greets and then hangs: one wait up to the time limit, then the next visitors do not wait again.
+  mongoHangs = true;
+  await withDatabase(async () => {
+    const first = await call('GET', '/api/catalog', undefined, {}, 20_000);
+    const second = await call('GET', '/api/catalog');
+    assert.deepEqual([first.status, first.json.source, second.status, second.json.source], [200, 'seed', 200, 'seed']);
+    assert.ok(second.ms < 500, `the second price request waited ${second.ms.toFixed(0)} ms for a database that hangs`);
+    console.log(`database hangs: first price request ${(first.ms / 1000).toFixed(1)} s, the next ${second.ms.toFixed(0)} ms`);
+  });
+  comparisons += 2;
 } finally {
-  mongoServerProc.kill();
   mongoServer.close();
 }
 

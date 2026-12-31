@@ -1,5 +1,7 @@
 constant SiteOrigin = "https://lukerobotarm.com"
 constant WwwOrigin = "https://www.lukerobotarm.com"
+constant PlainOrigin = "http://lukerobotarm.com"
+constant PlainWwwOrigin = "http://www.lukerobotarm.com"
 constant LoopbackV4 = "127.0.0.1"
 constant LoopbackV6 = "::1"
 constant LoopbackMapped = "::ffff:127.0.0.1"
@@ -14,20 +16,22 @@ constant CorsHeaders = "Content-Type, X-Luke-User, X-Luke-Lang"
 constant AllowMethods = "GET, POST, OPTIONS"
 IsLoopbackIp(address Text) Boolean
 	ChatCors.IsLoopbackIp(LoopbackV4)
-	ChatCors.IsLoopbackIp("203.0.113.5") is false
+	ChatCors.IsLoopbackIp("203.0.113.5") is false and ChatCors.IsLoopbackIp("") is false
+	ChatCors.IsLoopbackIp(LoopbackV6) and ChatCors.IsLoopbackIp(LoopbackMapped)
 	address is LoopbackV4 or address is LoopbackV6 or address is LoopbackMapped
 ClientIp(req ChatHttp, fallback Text) Text
 	ChatCors.ClientIp(ChatHttp.Parse("GET / HTTP/1.1\r\nX-Forwarded-For: 9.9.9.9\r\n\r\n"), LoopbackV4) is "9.9.9.9"
 	ChatCors.ClientIp(ChatHttp.Parse("GET / HTTP/1.1\r\nX-Forwarded-For: 1.2.3.4\r\n\r\n"), "203.0.113.5") is "203.0.113.5"
+	ChatCors.ClientIp(ChatHttp.Parse("GET / HTTP/1.1\r\nX-Forwarded-For: x,9.9.9.9:5\r\n\r\n"), LoopbackV4) is "9.9.9.9"
+	ChatCors.ClientIp(ChatHttp.Parse("GET / HTTP/1.1\r\n\r\n"), LoopbackV4) is LoopbackV4
+	ChatCors.ClientIp(ChatHttp.Parse("GET / HTTP/1.1\r\n\r\n"), "") is "unknown"
 	if IsLoopbackIp(fallback)
-		fwd = req.Header("x-forwarded-for")
-		if fwd is not ""
-			last = LastNonEmpty(fwd.Split(","))
-			if last is not ""
-				return last
-	fallback is "" then "unknown" else fallback
+		last = LastNonEmpty(req.Header("x-forwarded-for").Split(","))
+		if last is not ""
+			return Visitor(last).Key
+	Visitor(fallback).Key
 LastNonEmpty(parts Texts) Text
-	ChatCors.LastNonEmpty(("a ", " b ")) is "b"
+	ChatCors.LastNonEmpty(("a ", " b ")) is "b" and ChatCors.LastNonEmpty(("a", " ")) is "a"
 	mutable found = ""
 	for parts
 		trimmed = value.Trim
@@ -38,7 +42,13 @@ AllowedOrigin(origin Text, debug Boolean) Text
 	ChatCors.AllowedOrigin(SiteOrigin, false) is SiteOrigin
 	ChatCors.AllowedOrigin("https://evil.example", true) is ""
 	ChatCors.AllowedOrigin("http://localhost:5173", true) is "http://localhost:5173"
-	origin is SiteOrigin or origin is WwwOrigin then origin else (debug and IsLoopbackOrigin(origin) then origin else "")
+	ChatCors.AllowedOrigin("http://localhost:5173", false) is ""
+	IsSite(origin) then origin else (debug and IsLoopbackOrigin(origin) then origin else "")
+IsSite(origin Text) Boolean
+	ChatCors.IsSite(SiteOrigin) and ChatCors.IsSite(WwwOrigin) and ChatCors.IsSite(PlainOrigin)
+	ChatCors.IsSite(PlainWwwOrigin) and ChatCors.IsSite(SiteOrigin + ".evil.example") is false
+	ChatCors.IsSite("https://evil-lukerobotarm.com") is false and ChatCors.IsSite("") is false
+	origin is SiteOrigin or origin is WwwOrigin or origin is PlainOrigin or origin is PlainWwwOrigin
 IsLoopbackOrigin(origin Text) Boolean
 	ChatCors.IsLoopbackOrigin("http://127.0.0.1:4173")
 	ChatCors.IsLoopbackOrigin("http://127.0.1.1") is false

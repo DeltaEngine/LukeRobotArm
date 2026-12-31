@@ -271,9 +271,16 @@ export async function handleLukeSession(body, env) {
   };
 }
 
+const MAX_BODY = 64 * 1024;
+
 export async function readJsonBody(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  let size = 0;
+  for await (const chunk of req) {
+    // IIS lets 30 MB through; a session request is a few hundred bytes.
+    if ((size += chunk.length) > MAX_BODY) throw new Error('request too large');
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
   const raw = Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '').trim();
   if (!raw) return {};
   try {
@@ -307,30 +314,61 @@ export async function readBodyOrQuery(req) {
   return { ...body, userId, lang };
 }
 
-const ALLOWED_ORIGINS = new Set(['https://lukerobotarm.com', 'https://www.lukerobotarm.com']);
+// IIS serves the site on http and on https (no redirect), so a page of either may call.
+const ALLOWED_ORIGINS = /^https?:\/\/(www\.)?lukerobotarm\.com$/;
 
-export function corsOrigin(origin, debug) {
+/**
+ * The origin when it may call, else ''. `direct` is the Host of a request that did not come through IIS
+ * and names this computer: page and API on one address, as with `vite` and `vite preview` on localhost.
+ */
+export function corsOrigin(origin, debug, direct = '') {
   if (typeof origin !== 'string' || !origin) return '';
-  if (ALLOWED_ORIGINS.has(origin)) return origin;
+  if (ALLOWED_ORIGINS.test(origin)) return origin;
+  if (direct && origin.replace(/^https?:\/\//, '') === direct) return origin;
   if (debug && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(origin)) return origin;
   return '';
+}
+
+function originOf(req, debug) {
+  const origin = typeof req.headers?.origin === 'string' ? req.headers.origin : '';
+  const host = String(req.headers?.host || '');
+  // Only a name of this computer: a foreign name that points here (DNS rebinding) stays refused.
+  const direct = !req.headers?.['x-forwarded-for'] && /^(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(host) ? host : '';
+  return { origin, allowed: corsOrigin(origin, debug, direct) };
 }
 
 function isLocalProxy(addr) {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 }
 
+/**
+ * One key per visitor for the limit per network. IIS ARR writes the address with the port of the connection
+ * ("1.2.3.4:5678", "[2001:db8::1]:5678"): with the port every new connection would be a new visitor.
+ * A visitor has a whole IPv6 /64 to pick addresses from, so the first four groups are the visitor.
+ */
+export function visitorKey(address) {
+  let text = String(address || '').trim().toLowerCase();
+  const bracketed = /^\[([^\]]*)\](:\d*)?$/.exec(text);
+  if (bracketed) text = bracketed[1];
+  else if (/^[\d.]+:\d*$/.test(text)) text = text.slice(0, text.indexOf(':'));
+  text = text.split('%')[0];
+  if (/^::ffff:[\d.]+$/.test(text)) text = text.slice(7);
+  if (!text.includes(':')) return text || 'unknown';
+  const [head, tail] = text.split('::');
+  const groups = (part) => (part ? part.split(':').flatMap((group) => (group.includes('.') ? ['0', '0'] : [group])) : []);
+  const first = groups(head);
+  const missing = tail === undefined ? 0 : Math.max(0, 8 - first.length - groups(tail).length);
+  const all = [...first, ...Array(missing).fill('0'), ...groups(tail)];
+  return all.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
+
+/** Only IIS on this computer is believed, and of what it sends only the last entry: that one it wrote itself. */
 export function clientIp(req) {
   const peer = req.socket?.remoteAddress || 'unknown';
-  if (isLocalProxy(peer)) {
-    const rawFwd = req.headers?.['x-forwarded-for'];
-    const fwd = Array.isArray(rawFwd) ? rawFwd.join(',') : rawFwd;
-    if (typeof fwd === 'string' && fwd) {
-      const parts = fwd.split(',').map((s) => s.trim()).filter(Boolean);
-      if (parts.length) return parts[parts.length - 1];
-    }
-  }
-  return peer;
+  if (!isLocalProxy(peer)) return visitorKey(peer);
+  const rawFwd = req.headers?.['x-forwarded-for'];
+  const last = String(Array.isArray(rawFwd) ? rawFwd.join(',') : rawFwd || '').split(',').map((part) => part.trim()).filter(Boolean).pop();
+  return visitorKey(last || peer);
 }
 
 export function isLukeApi(url) {
@@ -352,10 +390,8 @@ export function lukeHealth(env) {
 
 export async function handleLukeRequest(req, env) {
   const url = (req.originalUrl || req.url || '/').split('?')[0];
-  const origin = typeof req.headers?.origin === 'string' ? req.headers.origin : '';
-  if (origin && !corsOrigin(origin, Boolean(env.debug))) {
-    return { status: 403, json: { error: 'Origin not allowed' } };
-  }
+  const { origin, allowed } = originOf(req, Boolean(env.debug));
+  if (origin && !allowed) return { status: 403, json: { error: 'Origin not allowed' } };
   if (req.method === 'OPTIONS') return { status: 204, json: null };
   if (req.method === 'GET' && isLukeApi(url)) {
     return { status: 200, json: lukeHealth(env) };
@@ -462,8 +498,7 @@ if (process.argv.includes('--listen')) {
   http
     .createServer(async (req, res) => {
       console.log(new Date().toISOString(), req.method, req.url, 'cl', req.headers['content-length'] || 0);
-      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-      const allowedOrigin = corsOrigin(origin, debug);
+      const { origin, allowed: allowedOrigin } = originOf(req, debug);
       res.setHeader('Vary', 'Origin');
       res.setHeader('X-Luke', 'chat');
       if (allowedOrigin) {

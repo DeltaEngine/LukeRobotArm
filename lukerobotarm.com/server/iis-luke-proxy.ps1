@@ -1,5 +1,6 @@
 ﻿# Run elevated on the IIS box. Writes the /api reverse proxy into applicationHost.config
-# (web.config <rewrite> is locked on this server → 500.19).
+# (for a server where <rewrite> in web.config is locked → 500.19).
+# Not needed where the deployed web.config already proxies /api (AiServer): there it only sets the error mode.
 # Usage: powershell -ExecutionPolicy Bypass -File server\iis-luke-proxy.ps1
 $ErrorActionPreference = 'Stop'
 if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -50,16 +51,23 @@ $rules = $config.GetSection('system.webServer/rewrite/rules', $siteName).GetColl
 for ($i = $rules.Count - 1; $i -ge 0; $i--) {
   if ($rules[$i].GetAttributeValue('name') -eq 'Luke session API') { $rules.RemoveAt($i) }
 }
-$rule = $rules.CreateElement('rule')
-$rule.SetAttributeValue('name', 'Luke session API')
-$rule.SetAttributeValue('stopProcessing', $true)
-$rule.GetChildElement('match').SetAttributeValue('url', '^api/(luke-(session|chat)|catalog)(.*)')
-$action = $rule.GetChildElement('action')
-$action.SetAttributeValue('type', 'Rewrite')
-$action.SetAttributeValue('url', 'http://127.0.0.1:8787/{R:0}')
-$rules.Add($rule)
+# public/web.config carries the same rule. A second one of that name here is a duplicate entry:
+# 500.19 for every page of the site, so applicationHost gets it only when the site has none.
+$siteConfig = Join-Path $root 'web.config'
+if ((Test-Path $siteConfig) -and (Select-String -Path $siteConfig -Pattern 'Luke session API' -SimpleMatch -Quiet)) {
+  Write-Host "$siteConfig already has the rule, none added to applicationHost."
+} else {
+  $rule = $rules.CreateElement('rule')
+  $rule.SetAttributeValue('name', 'Luke session API')
+  $rule.SetAttributeValue('stopProcessing', $true)
+  $rule.GetChildElement('match').SetAttributeValue('url', '^api/(luke-(session|chat)|catalog)(.*)')
+  $action = $rule.GetChildElement('action')
+  $action.SetAttributeValue('type', 'Rewrite')
+  $action.SetAttributeValue('url', 'http://127.0.0.1:8787/{R:0}')
+  $rules.Add($rule)
+}
 $mgr.CommitChanges()
-Write-Host 'Wrote rewrite + DetailedLocalOnly errors to applicationHost.'
+Write-Host 'Wrote the proxy settings and DetailedLocalOnly errors to applicationHost.'
 
 try {
   $n = Invoke-WebRequest -Uri 'http://127.0.0.1:8787/api/luke-session' -UseBasicParsing

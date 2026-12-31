@@ -1,9 +1,9 @@
-// Hardening checks for Item 2: server/luke-chat.mjs & server/iis-luke-proxy.ps1 (port 8787 untouched).
+// `npm run hardening-check`: server/luke-chat.mjs on port 8789 and server/iis-luke-proxy.ps1 as text. Port 8787 is never asked.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import { clientIp, handleLukeSession, handleLukeRequest } from '../server/luke-chat.mjs';
+import { clientIp, handleLukeSession, handleLukeRequest, readJsonBody, visitorKey } from '../server/luke-chat.mjs';
 
 // 1. Spoofed X-Forwarded-For cannot bypass IP limit; trust only local IIS and take the entry IIS wrote.
 assert.equal(
@@ -27,8 +27,43 @@ assert.equal(
   'trust ::ffff:127.0.0.1 local IIS',
 );
 
-// 2. Never fall back to an unlocked token when locked setup is refused.
+// IIS ARR writes the port of the connection behind the address. With it every new connection was a new visitor.
+const viaIis = (forwarded) => clientIp({ headers: { 'x-forwarded-for': forwarded }, socket: { remoteAddress: '127.0.0.1' } });
+assert.equal(viaIis('198.51.100.7:50001'), viaIis('198.51.100.7:50002'), 'another port is the same visitor');
+assert.equal(viaIis('198.51.100.7:50001'), '198.51.100.7');
+assert.equal(viaIis('[2001:db8:1:2::9]:50001'), viaIis('[2001:db8:1:2:aaaa:bbbb:cccc:dddd]:50002'), 'another address of one IPv6 /64 is the same visitor');
+assert.equal(viaIis('2001:DB8:1:2::9'), '2001:db8:1:2::/64');
+assert.notEqual(viaIis('[2001:db8:1:2::9]:1'), viaIis('[2001:db8:1:3::9]:1'), 'another /64 is another visitor');
+assert.equal(viaIis('::ffff:198.51.100.7'), '198.51.100.7', 'IPv4 inside IPv6 is that IPv4 visitor');
+assert.equal(viaIis('1.1.1.1, 2.2.2.2:7, 198.51.100.7:9'), '198.51.100.7', 'what the caller wrote in front does not count');
+assert.equal(clientIp({ headers: { 'x-forwarded-for': ['1.1.1.1', '198.51.100.7:9'] }, socket: { remoteAddress: '127.0.0.1' } }), '198.51.100.7', 'several header lines: the last entry');
+assert.equal(clientIp({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }), '127.0.0.1', 'a call on this computer without the header');
+assert.deepEqual(['', 'unknown', '1.2.3.4:', '[::1]'].map(visitorKey), ['unknown', 'unknown', '1.2.3.4', '0:0:0:0::/64']);
+
 const realFetch = globalThis.fetch;
+// The limit per network holds over ports, addresses of one /64 and made-up user ids: the fourth session is refused.
+globalThis.fetch = async () => new Response(JSON.stringify({ name: 'auth_tokens/test' }), { status: 200 });
+try {
+  const ask = (userId, forwarded) => handleLukeRequest({
+    method: 'POST', url: '/api/luke-session', headers: { 'x-forwarded-for': forwarded }, socket: { remoteAddress: '127.0.0.1' },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ userId })); },
+  }, { apiKey: 'test-key', debug: false });
+  const v4 = [];
+  for (let visit = 0; visit < 5; visit++) v4.push((await ask(`port-user-${visit}`, `6.6.6.6, 203.0.113.77:${40000 + visit}`)).status);
+  assert.deepEqual(v4, [200, 200, 200, 429, 429], 'IPv4 with a new port and a new user id each time');
+  const v6 = [];
+  for (let visit = 0; visit < 5; visit++) v6.push((await ask(`v6-user-${visit}`, `[2001:db8:77:1::${visit + 1}]:${40000 + visit}`)).status);
+  assert.deepEqual(v6, [200, 200, 200, 429, 429], 'IPv6 with a new address of the same /64 each time');
+} finally {
+  globalThis.fetch = realFetch;
+}
+
+// A body above 64 KB is not read to its end.
+let read = 0;
+await assert.rejects(readJsonBody({ async *[Symbol.asyncIterator]() { for (; read < 1000; read++) yield Buffer.alloc(16 * 1024, 0x20); } }), /too large/);
+assert.ok(read <= 5, `read ${read} parts of 16 KB`);
+
+// 2. Never fall back to an unlocked token when locked setup is refused.
 const seenBodies = [];
 globalThis.fetch = async (_url, opts) => {
   seenBodies.push(JSON.parse(opts.body));
@@ -43,7 +78,7 @@ try {
   globalThis.fetch = realFetch;
 }
 
-// 3. CORS: only lukerobotarm.com (and loopback in debug) may call; never wildcard '*'.
+// 3. CORS: only lukerobotarm.com, the same address without IIS, and loopback in debug may call; never '*'.
 const testPort = 8789;
 const proc = spawn(process.execPath, [resolve(import.meta.dirname, '../server/luke-chat.mjs'), '--listen'], {
   env: { ...process.env, LUKE_CHAT_PORT: String(testPort), LUKE_RELEASE: '1', LUKE_DEBUG: '', GEMINI_API_KEY: '' },
@@ -86,6 +121,24 @@ try {
   const wwwSite = await fetch(base, { method: 'GET', headers: { Origin: 'https://www.lukerobotarm.com' } });
   assert.equal(wwwSite.headers.get('access-control-allow-origin'), 'https://www.lukerobotarm.com', 'www origin allowed');
   assert.equal(wwwSite.status, 200);
+
+  // IIS serves the site on http too, without a redirect: a page loaded that way must still reach Luke.
+  const post = (headers) => fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{"userId":"origin-check"}' });
+  for (const origin of ['http://lukerobotarm.com', 'https://lukerobotarm.com', 'http://www.lukerobotarm.com']) {
+    const answer = await post({ Origin: origin, 'X-Forwarded-For': '203.0.113.9:1234' });
+    assert.equal(answer.status, 500, `${origin}: with no key the answer is "not configured", not a refusal`);
+    assert.equal(answer.headers.get('access-control-allow-origin'), origin);
+  }
+  for (const origin of ['https://lukerobotarm.com.evil.example', 'https://evil-lukerobotarm.com', 'https://lukerobotarm.com:8443', 'null', 'https://LUKEROBOTARM.com.']) {
+    assert.equal((await post({ Origin: origin, 'X-Forwarded-For': '203.0.113.9:1234' })).status, 403, `${origin} must be refused`);
+  }
+  // Page and API on one address without IIS in between (the preview on localhost) is our own page. Through IIS it never is.
+  assert.equal((await post({ Origin: `http://127.0.0.1:${testPort}` })).status, 500, 'a direct call from the same address');
+  assert.equal((await post({ Origin: `http://127.0.0.1:${testPort}`, 'X-Forwarded-For': '203.0.113.9:1234' })).status, 403, 'the same origin through IIS');
+  assert.equal((await post({ Origin: 'http://127.0.0.1:9' })).status, 403, 'a direct call from another address');
+  // A foreign name that points at this computer is not this computer.
+  const foreign = { method: 'POST', url: '/api/luke-session', headers: { origin: 'http://evil.example:8789', host: 'evil.example:8789' }, socket: { remoteAddress: '127.0.0.1' } };
+  assert.equal((await handleLukeRequest(foreign, { apiKey: '', debug: false })).status, 403, 'a foreign name for this computer');
 } finally {
   proc.kill();
 }

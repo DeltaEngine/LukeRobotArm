@@ -6,8 +6,10 @@ constant SourceKey = "source"
 constant CatalogKey = "catalog"
 constant SeedText = "seed"
 constant Empty = CatalogStore("", 0)
+constant Sample = "{\"catalog\":{\"prices\":{}},\"source\":\"mongo\"}"
 SeedBody Text
 	Json(CatalogStore.SeedBody)(SourceKey) to Text is SeedText
+	CatalogStore.SeedBody.StartsWith("{\"catalog\":{")
 	JsonWriter.Object.With(CatalogKey, Catalog.SeedCatalog).With(SourceKey, SeedText).text
 Refresh(config EnvConfig) CatalogStore slow
 	Empty.Refresh(EnvConfig.Empty).Body.IndexOf(SeedText) > 0
@@ -16,13 +18,18 @@ Refresh(config EnvConfig) CatalogStore slow
 	if cachedJson is not "" and Time.Now - cachedAt < CacheTtlSeconds
 		return value
 	result = Process.RunTool("node", "\"" + config.PricesScript + "\" --catalog-json", ToolTimeoutSeconds)
-	parsed = result.exitCode is 0 then ExtractValid(result.Output.Trim) else ""
-	if parsed is not ""
-		return CatalogStore(parsed, Time.Now)
-	cachedJson is not "" then value else CatalogStore(SeedBody, 0)
+	AfterTool(result.exitCode is 0 then result.Output.Trim else "", Time.Now)
+AfterTool(output Text, now Number) CatalogStore
+	Empty.AfterTool(Sample, 7).Body is Sample and Empty.AfterTool(Sample, 7).cachedAt is 7
+	Empty.AfterTool("", 7).Body is SeedBody and Empty.AfterTool("", 7).cachedAt is 7
+	CatalogStore(Sample, 1).AfterTool("not json", 9).Body is Sample
+	CatalogStore(Sample, 1).AfterTool("not json", 9).cachedAt is 9
+	parsed = ExtractValid(output)
+	CatalogStore(parsed is "" then Body else parsed, now)
 ExtractValid(raw Text) Text
 	Empty.ExtractValid("{\"catalog\":{\"prices\":{}},\"source\":\"mongo\"}").IndexOf("mongo") > 0
 	Empty.ExtractValid("not json") is ""
+	Empty.ExtractValid("{\"catalog\":{\"prices\":{}}") is "" and Empty.ExtractValid("{\"other\":1}") is ""
 	if raw is ""
 		return ""
 	doc = Json(raw)
